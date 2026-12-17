@@ -1,6 +1,8 @@
 name: Upload horror short
 on:
   schedule:
+    - cron: "0 4 * * *"
+    - cron: "30 9 * * *"
     - cron: "30 13 * * *"
   workflow_dispatch:
 
@@ -20,3 +22,4 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
