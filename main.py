@@ -10,6 +10,8 @@ PRIVACY = os.environ.get("PRIVACY", "public")
 FONT = os.environ.get("SUB_FONT", "Noto Naskh Arabic")
 FPS = 30
 STYLE = "dark horror, cinematic, eerie, moody lighting, highly detailed, no text, no watermark"
+FALLBACK_QUERIES = ["dark foggy forest night", "abandoned house dark interior",
+                    "dark empty hallway", "creepy night street"]
 
 STORIES = [
     ("تین بجے کی دستک", [
@@ -58,7 +60,38 @@ def get_story():
     return random.choice(STORIES)
 
 
+def pexels_image(query, path):
+    key = os.environ.get("PEXELS_API_KEY")
+    if not key:
+        print("PEXELS_API_KEY missing")
+        return False
+    try:
+        url = "https://api.pexels.com/v1/search?" + urllib.parse.urlencode(
+            {"query": query, "orientation": "portrait", "per_page": 15})
+        req = urllib.request.Request(url, headers={"Authorization": key, "User-Agent": "Mozilla/5.0"})
+        photos = json.load(urllib.request.urlopen(req, timeout=60)).get("photos", [])
+        if not photos:
+            print("pexels: no photos for", query)
+            return False
+        src = random.choice(photos)["src"]
+        req = urllib.request.Request(src.get("large2x") or src["portrait"],
+                                     headers={"User-Agent": "Mozilla/5.0"})
+        data = urllib.request.urlopen(req, timeout=120).read()
+        if len(data) > 5000:
+            with open(path, "wb") as f:
+                f.write(data)
+            return True
+    except Exception as e:
+        print("pexels failed:", query, e)
+    return False
+
+
 def fetch_image(prompt, path):
+    main_q = prompt.split(",")[0].strip()
+    for q in [main_q] + random.sample(FALLBACK_QUERIES, 2):
+        if pexels_image(q, path):
+            print("Pexels image OK for:", q)
+            return
     q = urllib.parse.quote(f"{prompt}, {STYLE}")
     for attempt in range(3):
         try:
