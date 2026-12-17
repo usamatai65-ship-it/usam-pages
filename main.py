@@ -1,4 +1,4 @@
-import asyncio, json, os, random, shutil, subprocess, time, urllib.parse, urllib.request
+import asyncio, json, os, random, shutil, subprocess, time, urllib.error, urllib.parse, urllib.request
 
 import edge_tts
 from google.oauth2.credentials import Credentials
@@ -33,13 +33,31 @@ def save_used(title):
         json.dump(used[-100:], f, ensure_ascii=False)
 
 
+def pick_models(key):
+    names = []
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}&pageSize=100"
+        data = json.load(urllib.request.urlopen(url, timeout=30))
+        for m in data.get("models", []):
+            n = m["name"].split("/")[-1]
+            if ("flash" in n and "generateContent" in m.get("supportedGenerationMethods", [])
+                    and not any(x in n for x in ("image", "tts", "live", "audio", "embedding"))):
+                names.append(n)
+    except Exception as e:
+        print("Model list failed:", e)
+    names.sort(key=lambda n: (0 if "latest" in n else 1, "lite" in n, n))
+    models = [os.environ.get("GEMINI_MODEL")] + names[:4] + ["gemini-flash-latest", "gemini-flash-lite-latest"]
+    return list(dict.fromkeys(m for m in models if m))
+
+
 def get_story():
     used = load_used()
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         raise SystemExit("GEMINI_API_KEY missing")
-    models = [m for m in [os.environ.get("GEMINI_MODEL"), "gemini-flash-latest", "gemini-2.5-flash"] if m]
-    for attempt in range(4):
+    models = pick_models(key)
+    print("Models to try:", models)
+    for attempt in range(6):
         model = models[attempt % len(models)]
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
@@ -71,10 +89,14 @@ def get_story():
                 print("Story from Gemini:", model, "| setting:", setting, "| scenes:", len(scenes))
                 return title, setting, scenes
             print("Gemini attempt", attempt + 1, "gave unusable story")
+        except urllib.error.HTTPError as e:
+            print("Gemini attempt", attempt + 1, "failed:", model, "HTTP", e.code)
+            if e.code == 404:
+                continue
         except Exception as e:
             print("Gemini attempt", attempt + 1, "failed:", model, e)
-        time.sleep(5)
-    raise SystemExit("Gemini failed 4 times. No video uploaded (to avoid repeat).")
+        time.sleep(20)
+    raise SystemExit("Gemini failed 6 times. No video uploaded (to avoid repeat).")
 
 
 def pixabay_video(query, path):
