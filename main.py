@@ -1,4 +1,4 @@
-import asyncio, json, os, random, shutil, subprocess, urllib.parse, urllib.request
+import asyncio, json, os, random, shutil, subprocess, time, urllib.parse, urllib.request
 
 import edge_tts
 from google.oauth2.credentials import Credentials
@@ -9,34 +9,13 @@ VOICE = os.environ.get("TTS_VOICE", "ur-PK-AsadNeural")
 PRIVACY = os.environ.get("PRIVACY") or "public"
 FONT = os.environ.get("SUB_FONT", "Noto Naskh Arabic")
 FPS = 30
-FALLBACK_QUERIES = ["dark forest", "fog", "haunted house", "dark hallway", "night street", "abandoned"]
+SEEN_CLIPS = set()
 
 THEMES = ["empty hospital", "abandoned school", "old well", "graveyard", "mirror",
           "midnight train", "old doll", "village at night", "elevator", "basement",
           "rainy night road", "old wedding house", "abandoned factory", "dark river",
-          "old radio", "empty bus stop"]
-
-STORIES = [
-    ("تین بجے کی دستک", [
-        ("ہر رات ٹھیک تین بجے میرے کمرے کی دیوار پر دو بار دستک ہوتی ہے۔", "dark bedroom"),
-        ("میں اوپر والی منزل پر اکیلا رہتا ہوں۔ ساتھ والا کمرہ برسوں سے خالی ہے۔", "abandoned room"),
-        ("کل رات میں نے ہمت کر کے جواب میں دو بار دستک دی۔", "dark wall"),
-        ("جواب آیا، مگر اس بار آواز میری الماری کے اندر سے تھی۔", "old wardrobe"),
-        ("میں نے اسے کھولا نہیں۔ اور اب دستک دوبارہ شروع ہو چکی ہے۔", "dark closet"),
-    ]),
-    ("اپنا ہی نمبر", [
-        ("آدھی رات کو میرا فون بجا۔ اسکرین پر میرا اپنا نمبر جگمگا رہا تھا۔", "phone dark"),
-        ("میں نے کال اٹھائی تو دوسری طرف سے میری اپنی آواز سرگوشی میں بولی۔", "scared man"),
-        ("نیچے مت جانا۔", "dark stairs"),
-        ("پھر کال کٹ گئی۔ اور نیچے سے کسی نے میرا نام پکارا۔", "shadow figure"),
-        ("وہ بھی میری ہی آواز تھی۔", "silhouette fog"),
-    ]),
-    ("تیرہ سیڑھیاں", [
-        ("ہمارے پرانے گھر کی سیڑھیاں تیرہ ہیں۔ میں برسوں سے روز انہیں گنتا ہوں۔", "old staircase"),
-        ("آج رات اندھیرے میں اوپر چڑھتے ہوئے میں نے چودہ سیڑھیاں گنیں۔", "flashlight stairs"),
-        ("میں رک گیا۔ اور میرے پیچھے کوئی اور بھی رک گیا۔", "dark hallway"),
-    ]),
-]
+          "old radio", "empty bus stop", "locked room", "old photograph",
+          "night shift", "dark attic", "lonely highway", "old cinema"]
 
 
 def load_used():
@@ -57,39 +36,45 @@ def save_used(title):
 def get_story():
     used = load_used()
     key = os.environ.get("GEMINI_API_KEY")
-    if key:
-        model = os.environ.get("GEMINI_MODEL") or "gemini-flash-latest"
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-        for attempt in range(3):
-            try:
-                theme = random.choice(THEMES)
-                prompt = ("Write an original scary horror micro-story in URDU (Urdu script) for a YouTube Short. "
-                          f"The story theme is: {theme}. "
-                          "Split it into 5 short scenes. For each scene give the Urdu narration (1 or 2 short sentences) "
-                          "and a stock-video search query in English of 1 to 3 simple words describing a dark creepy visual "
-                          "(for example: foggy forest, empty hospital, dark stairs). "
-                          "Strong hook, twist ending, no gore. "
-                          f"Do NOT reuse these titles: {json.dumps(used[-20:], ensure_ascii=False)}. "
-                          "Reply ONLY with JSON: "
-                          '{"title": "Urdu title", "scenes": [{"text": "...", "query": "..."}]}')
-                body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
-                                   "generationConfig": {"responseMimeType": "application/json",
-                                                        "temperature": 1.2}}).encode()
-                req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
-                data = json.load(urllib.request.urlopen(req, timeout=120))
-                obj = json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
-                scenes = [(s["text"].strip(), (s.get("query") or "dark forest").strip())
-                          for s in obj["scenes"]]
-                title = (obj.get("title") or "").strip()
-                if title and title not in used and len(scenes) >= 3:
-                    print("Story from Gemini, theme:", theme)
-                    return title, scenes
-            except Exception as e:
-                print("Gemini attempt", attempt + 1, "failed:", e)
-    else:
-        print("GEMINI_API_KEY missing, using fallback story")
-    fresh = [s for s in STORIES if s[0] not in used] or STORIES
-    return random.choice(fresh)
+    if not key:
+        raise SystemExit("GEMINI_API_KEY missing")
+    models = [m for m in [os.environ.get("GEMINI_MODEL"), "gemini-flash-latest", "gemini-2.5-flash"] if m]
+    for attempt in range(4):
+        model = models[attempt % len(models)]
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+            theme = random.choice(THEMES)
+            prompt = ("Write an original scary horror story in URDU (Urdu script) for a YouTube Short "
+                      "of about 75 to 90 seconds when narrated. "
+                      f"The story is set around: {theme}. "
+                      "Split it into exactly 10 scenes. For each scene give the Urdu narration "
+                      "(2 or 3 sentences, around 25 to 35 words) and a stock-video search query in English. "
+                      "The query MUST be 1 to 3 simple words naming a concrete object or place that is "
+                      "literally mentioned or happening in that scene's narration, and that a stock footage "
+                      "site would have (examples: dark staircase, old mirror, foggy road, empty hospital corridor, "
+                      "candle flame, night window). No abstract words, no people's names. "
+                      "Also give 'setting': 1 or 2 English words for the main location of the whole story. "
+                      "Strong hook in the first scene, rising tension, twist ending, no gore. "
+                      f"Do NOT reuse these titles: {json.dumps(used[-20:], ensure_ascii=False)}. "
+                      "Reply ONLY with JSON: "
+                      '{"title": "Urdu title", "setting": "...", "scenes": [{"text": "...", "query": "..."}]}')
+            body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
+                               "generationConfig": {"responseMimeType": "application/json",
+                                                    "temperature": 1.1}}).encode()
+            req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
+            data = json.load(urllib.request.urlopen(req, timeout=120))
+            obj = json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
+            scenes = [(s["text"].strip(), (s.get("query") or theme).strip()) for s in obj["scenes"]]
+            title = (obj.get("title") or "").strip()
+            setting = (obj.get("setting") or theme).strip()
+            if title and title not in used and len(scenes) >= 6:
+                print("Story from Gemini:", model, "| setting:", setting, "| scenes:", len(scenes))
+                return title, setting, scenes
+            print("Gemini attempt", attempt + 1, "gave unusable story")
+        except Exception as e:
+            print("Gemini attempt", attempt + 1, "failed:", model, e)
+        time.sleep(5)
+    raise SystemExit("Gemini failed 4 times. No video uploaded (to avoid repeat).")
 
 
 def pixabay_video(query, path):
@@ -102,8 +87,9 @@ def pixabay_video(query, path):
             {"key": key, "q": query[:100], "per_page": 20, "safesearch": "true"})
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         hits = json.load(urllib.request.urlopen(req, timeout=60)).get("hits", [])
-        random.shuffle(hits)
-        for h in hits:
+        top = [h for h in hits[:6] if h.get("id") not in SEEN_CLIPS]
+        random.shuffle(top)
+        for h in top:
             vids = h.get("videos", {})
             opts = [vids[k] for k in ("large", "medium", "small") if vids.get(k, {}).get("url")]
             hd = [o for o in opts if o.get("height", 0) >= 1080 and o.get("width", 0) <= 2000]
@@ -116,6 +102,7 @@ def pixabay_video(query, path):
             if len(data) > 20000:
                 with open(path, "wb") as fh:
                     fh.write(data)
+                SEEN_CLIPS.add(h.get("id"))
                 return True
         print("pixabay: no usable video for", query)
     except Exception as e:
@@ -123,10 +110,9 @@ def pixabay_video(query, path):
     return False
 
 
-def fetch_clip(prompt, path):
-    first = prompt.split(",")[0].strip()
-    short = " ".join(first.split()[:2])
-    queries = [first, short] + random.sample(FALLBACK_QUERIES, 3)
+def fetch_clip(query, setting, path):
+    short = " ".join(query.split()[:2])
+    queries = [query, short, "dark " + short, setting, "dark " + setting]
     for q in dict.fromkeys(queries):
         if pixabay_video(q, path):
             print("Pixabay clip OK for:", q)
@@ -190,13 +176,13 @@ def upload(path, title):
 
 
 if __name__ == "__main__":
-    title, scenes = get_story()
+    title, setting, scenes = get_story()
     print("Title:", title)
     t0, events, clips, prev = 0.0, [], [], None
-    for i, (text, prompt) in enumerate(scenes):
+    for i, (text, query) in enumerate(scenes):
         asyncio.run(tts(text, f"a{i}.mp3"))
         raw = f"v{i}.mp4"
-        if not fetch_clip(prompt, raw):
+        if not fetch_clip(query, setting, raw):
             if prev is None:
                 raise SystemExit("No Pixabay clip found. Check PIXABAY_API_KEY secret.")
             print("Reusing previous clip for scene", i)
