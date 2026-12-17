@@ -9,28 +9,27 @@ VOICE = os.environ.get("TTS_VOICE", "ur-PK-AsadNeural")
 PRIVACY = os.environ.get("PRIVACY") or "public"
 FONT = os.environ.get("SUB_FONT", "Noto Naskh Arabic")
 FPS = 30
-FALLBACK_QUERIES = ["dark foggy forest night", "abandoned house dark interior",
-                    "dark empty hallway", "creepy night street", "dark misty woods"]
+FALLBACK_QUERIES = ["dark forest", "fog", "haunted house", "dark hallway", "night street", "abandoned"]
 
 STORIES = [
     ("تین بجے کی دستک", [
-        ("ہر رات ٹھیک تین بجے میرے کمرے کی دیوار پر دو بار دستک ہوتی ہے۔", "dark bedroom night"),
-        ("میں اوپر والی منزل پر اکیلا رہتا ہوں۔ ساتھ والا کمرہ برسوں سے خالی ہے۔", "abandoned empty room"),
-        ("کل رات میں نے ہمت کر کے جواب میں دو بار دستک دی۔", "dark old wall"),
-        ("جواب آیا، مگر اس بار آواز میری الماری کے اندر سے تھی۔", "dark old wardrobe"),
-        ("میں نے اسے کھولا نہیں۔ اور اب دستک دوبارہ شروع ہو چکی ہے۔", "dark creepy closet"),
+        ("ہر رات ٹھیک تین بجے میرے کمرے کی دیوار پر دو بار دستک ہوتی ہے۔", "dark bedroom"),
+        ("میں اوپر والی منزل پر اکیلا رہتا ہوں۔ ساتھ والا کمرہ برسوں سے خالی ہے۔", "abandoned room"),
+        ("کل رات میں نے ہمت کر کے جواب میں دو بار دستک دی۔", "dark wall"),
+        ("جواب آیا، مگر اس بار آواز میری الماری کے اندر سے تھی۔", "old wardrobe"),
+        ("میں نے اسے کھولا نہیں۔ اور اب دستک دوبارہ شروع ہو چکی ہے۔", "dark closet"),
     ]),
     ("اپنا ہی نمبر", [
-        ("آدھی رات کو میرا فون بجا۔ اسکرین پر میرا اپنا نمبر جگمگا رہا تھا۔", "phone glowing dark room"),
-        ("میں نے کال اٹھائی تو دوسری طرف سے میری اپنی آواز سرگوشی میں بولی۔", "scared man phone dark"),
-        ("نیچے مت جانا۔", "dark staircase"),
-        ("پھر کال کٹ گئی۔ اور نیچے سے کسی نے میرا نام پکارا۔", "shadow figure dark stairs"),
-        ("وہ بھی میری ہی آواز تھی۔", "dark silhouette fog"),
+        ("آدھی رات کو میرا فون بجا۔ اسکرین پر میرا اپنا نمبر جگمگا رہا تھا۔", "phone dark"),
+        ("میں نے کال اٹھائی تو دوسری طرف سے میری اپنی آواز سرگوشی میں بولی۔", "scared man"),
+        ("نیچے مت جانا۔", "dark stairs"),
+        ("پھر کال کٹ گئی۔ اور نیچے سے کسی نے میرا نام پکارا۔", "shadow figure"),
+        ("وہ بھی میری ہی آواز تھی۔", "silhouette fog"),
     ]),
     ("تیرہ سیڑھیاں", [
-        ("ہمارے پرانے گھر کی سیڑھیاں تیرہ ہیں۔ میں برسوں سے روز انہیں گنتا ہوں۔", "old wooden staircase dark"),
-        ("آج رات اندھیرے میں اوپر چڑھتے ہوئے میں نے چودہ سیڑھیاں گنیں۔", "climbing dark stairs flashlight"),
-        ("میں رک گیا۔ اور میرے پیچھے کوئی اور بھی رک گیا۔", "dark hallway shadow"),
+        ("ہمارے پرانے گھر کی سیڑھیاں تیرہ ہیں۔ میں برسوں سے روز انہیں گنتا ہوں۔", "old staircase"),
+        ("آج رات اندھیرے میں اوپر چڑھتے ہوئے میں نے چودہ سیڑھیاں گنیں۔", "flashlight stairs"),
+        ("میں رک گیا۔ اور میرے پیچھے کوئی اور بھی رک گیا۔", "dark hallway"),
     ]),
 ]
 
@@ -43,8 +42,8 @@ def get_story():
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
             prompt = ("Write an original scary horror micro-story in URDU (Urdu script) for a YouTube Short. "
                       "Split it into 5 short scenes. For each scene give the Urdu narration (1 or 2 short sentences) "
-                      "and a stock-video search query in English of 2 to 4 words describing a dark creepy visual "
-                      "(for example: dark foggy forest, abandoned hospital corridor). "
+                      "and a stock-video search query in English of 1 to 3 simple words describing a dark creepy visual "
+                      "(for example: foggy forest, empty hospital, dark stairs). "
                       "Strong hook, twist ending, no gore. Reply ONLY with JSON: "
                       '{"title": "Urdu title", "scenes": [{"text": "...", "query": "..."}]}')
             body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
@@ -52,7 +51,7 @@ def get_story():
             req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
             data = json.load(urllib.request.urlopen(req, timeout=60))
             obj = json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
-            scenes = [(s["text"].strip(), (s.get("query") or s.get("image") or "dark forest night").strip())
+            scenes = [(s["text"].strip(), (s.get("query") or s.get("image") or "dark forest").strip())
                       for s in obj["scenes"]]
             if obj.get("title") and len(scenes) >= 3:
                 print("Story from Gemini model:", model)
@@ -64,43 +63,44 @@ def get_story():
     return random.choice(STORIES)
 
 
-def pexels_video(query, path):
-    key = os.environ.get("PEXELS_API_KEY")
+def pixabay_video(query, path):
+    key = os.environ.get("PIXABAY_API_KEY")
     if not key:
-        print("PEXELS_API_KEY missing")
+        print("PIXABAY_API_KEY missing")
         return False
     try:
-        url = "https://api.pexels.com/videos/search?" + urllib.parse.urlencode(
-            {"query": query, "orientation": "portrait", "per_page": 15})
-        req = urllib.request.Request(url, headers={"Authorization": key, "User-Agent": "Mozilla/5.0"})
-        vids = json.load(urllib.request.urlopen(req, timeout=60)).get("videos", [])
-        random.shuffle(vids)
-        for v in vids:
-            files = [f for f in v.get("video_files", [])
-                     if f.get("file_type") == "video/mp4" and f.get("width") and f.get("height")]
-            good = sorted([f for f in files if f["width"] >= 720 and f["height"] >= f["width"]],
-                          key=lambda f: f["width"])
-            if not good:
+        url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
+            {"key": key, "q": query[:100], "per_page": 20, "safesearch": "true"})
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        hits = json.load(urllib.request.urlopen(req, timeout=60)).get("hits", [])
+        random.shuffle(hits)
+        for h in hits:
+            vids = h.get("videos", {})
+            opts = [vids[k] for k in ("large", "medium", "small") if vids.get(k, {}).get("url")]
+            hd = [o for o in opts if o.get("height", 0) >= 1080 and o.get("width", 0) <= 2000]
+            pick = (sorted(hd, key=lambda o: o.get("size", 0))[:1]
+                    or sorted(opts, key=lambda o: -o.get("height", 0))[:1] or [None])[0]
+            if not pick:
                 continue
-            req = urllib.request.Request(good[0]["link"], headers={"User-Agent": "Mozilla/5.0"})
+            req = urllib.request.Request(pick["url"], headers={"User-Agent": "Mozilla/5.0"})
             data = urllib.request.urlopen(req, timeout=180).read()
             if len(data) > 20000:
                 with open(path, "wb") as fh:
                     fh.write(data)
                 return True
-        print("pexels: no usable video for", query)
+        print("pixabay: no usable video for", query)
     except Exception as e:
-        print("pexels failed:", query, e)
+        print("pixabay failed:", query, e)
     return False
 
 
 def fetch_clip(prompt, path):
     first = prompt.split(",")[0].strip()
-    short = " ".join(first.split()[:3])
-    queries = [first, short] + random.sample(FALLBACK_QUERIES, 2)
+    short = " ".join(first.split()[:2])
+    queries = [first, short] + random.sample(FALLBACK_QUERIES, 3)
     for q in dict.fromkeys(queries):
-        if pexels_video(q, path):
-            print("Pexels clip OK for:", q)
+        if pixabay_video(q, path):
+            print("Pixabay clip OK for:", q)
             return True
     return False
 
@@ -169,7 +169,7 @@ if __name__ == "__main__":
         raw = f"v{i}.mp4"
         if not fetch_clip(prompt, raw):
             if prev is None:
-                raise SystemExit("No Pexels clip found. Check PEXELS_API_KEY secret.")
+                raise SystemExit("No Pixabay clip found. Check PIXABAY_API_KEY secret.")
             print("Reusing previous clip for scene", i)
             shutil.copy(prev, raw)
         prev = raw
