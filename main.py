@@ -10,15 +10,10 @@ VOICE_PITCH = os.environ.get("TTS_PITCH", "-14Hz")
 VOICE_RATE = os.environ.get("TTS_RATE", "-8%")
 PRIVACY = os.environ.get("PRIVACY") or "public"
 FPS = 30
-SEEN_CLIPS = set()
 VOICE_AF = "equalizer=f=120:width_type=h:width=120:g=5,aecho=0.8:0.6:45:0.22,apad"
-GRADE = "eq=brightness=-0.10:contrast=1.1:saturation=0.65,noise=alls=9:allf=t,vignette=PI/3.5,format=yuv420p"
-
-HORROR_WORDS = ("horror", "dark", "scary", "creepy", "spooky", "haunted", "fog", "foggy", "mist",
-                "night", "abandoned", "ghost", "shadow", "eerie", "mystery", "gloomy", "forest",
-                "cemetery", "graveyard", "candle", "mirror", "hospital", "old", "storm", "rain")
-HORROR_QUERIES = ["horror dark", "haunted house", "dark forest fog", "creepy hallway",
-                  "abandoned building", "scary night", "foggy road night", "dark corridor"]
+GRADE = "noise=alls=8:allf=t,vignette=PI/3.5,format=yuv420p"
+STYLE = ("dark horror, cinematic, photorealistic, low light, heavy shadows, film grain, "
+         "foggy, moody, vertical composition, no text, no watermark, no close-up faces")
 
 THEMES = ["empty hospital night duty", "abandoned school", "old well in village", "graveyard near home",
           "mirror in old house", "midnight train station", "old doll found in attic",
@@ -70,13 +65,14 @@ def get_story(key):
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
             theme = random.choice(THEMES)
             prompt = ("Write an original horror story in URDU (Urdu script) for a YouTube Short of about "
-                      "75 to 90 seconds when narrated. "
-                      "LANGUAGE RULE (most important): write in very simple, plain, everyday spoken Urdu, "
+                      "70 to 85 seconds when narrated. "
+                      "HOOK RULE (very important): scene 1 must be a shocking hook of only 1 or 2 very short "
+                      "sentences (12 to 20 words) that shows the scariest or strangest moment of the story, "
+                      "so the viewer must keep listening to know what happened. Then the story continues from the beginning. "
+                      "LANGUAGE RULE: write in very simple, plain, everyday spoken Urdu, "
                       "exactly how people talk at home in Pakistan, like a friend telling a story on the phone. "
                       "Use only easy common words a 10 year old understands. Short sentences, maximum 10 words each. "
                       "Never use literary, poetic, Persian or Arabic heavy words. "
-                      "Use easy words: dar (not khauf), andhera (not zulmat), awaaz (not sada), "
-                      "achanak (not yakayak), dara dene wala (not haibatnaak), kamra, darwaza, raat, ghar. "
                       "Common English words (phone, light, room, door, mirror) are fine. "
                       "STYLE: it must feel like a REAL experience told in first person (main ne...), "
                       "as if it truly happened in Pakistan. Believable details: a real sounding city or mohalla, "
@@ -84,28 +80,30 @@ def get_story(key):
                       "Slow realistic dread, small strange things that grow. No cartoon ghosts, no woman in white. "
                       "The ending is a chilling unresolved detail. "
                       f"The story is set around: {theme}. "
-                      "Split it into exactly 10 scenes. For each scene give: 'text' = Urdu narration "
-                      "(2 or 3 short simple sentences, around 25 to 35 words); 'query' = 2 or 3 simple English words "
-                      "for a dark creepy stock-video search matching that scene "
-                      "(examples: dark corridor, foggy forest night, old house door, candle dark room). "
-                      "Also give 'setting': 1 or 2 English words for the main location. "
-                      "Strong hook in the first scene. "
+                      "Split it into exactly 10 scenes. For each scene give: "
+                      "'text' = Urdu narration (scene 1: hook as above; other scenes: 2 or 3 short simple sentences, "
+                      "25 to 35 words); "
+                      "'image' = an English image prompt (15 to 30 words) describing exactly what is visible in that "
+                      "scene: place, objects, lighting, mood. Show objects, places or people only from behind or as "
+                      "silhouettes, never clear faces. The image must match the narration of that scene. "
+                      "Also give 'look': one English sentence describing the shared visual look of the whole story "
+                      "(location type, colours, time of night) so all images feel like one story. "
                       f"Do NOT reuse these titles: {json.dumps(used[-20:], ensure_ascii=False)}. "
+                      "Title: short, simple, curiosity creating Urdu title. "
                       "Reply ONLY with JSON: "
-                      '{"title": "short simple Urdu title", "setting": "...", "scenes": '
-                      '[{"text": "...", "query": "..."}]}')
+                      '{"title": "...", "look": "...", "scenes": [{"text": "...", "image": "..."}]}')
             body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
                                "generationConfig": {"responseMimeType": "application/json",
                                                     "temperature": 1.0}}).encode()
             req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
             data = json.load(urllib.request.urlopen(req, timeout=120))
             obj = json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
-            scenes = [(s["text"].strip(), (s.get("query") or theme).strip()) for s in obj["scenes"]]
+            scenes = [(s["text"].strip(), (s.get("image") or theme).strip()) for s in obj["scenes"]]
             title = (obj.get("title") or "").strip()
-            setting = (obj.get("setting") or theme).strip()
+            look = (obj.get("look") or theme).strip()
             if title and title not in used and len(scenes) >= 6:
-                print("Story from Gemini:", model, "| setting:", setting, "| scenes:", len(scenes))
-                return title, setting, scenes
+                print("Story from Gemini:", model, "| scenes:", len(scenes))
+                return title, look, scenes
             print("Gemini attempt", attempt + 1, "gave unusable story")
         except urllib.error.HTTPError as e:
             print("Gemini attempt", attempt + 1, "failed:", model, "HTTP", e.code)
@@ -117,55 +115,22 @@ def get_story(key):
     raise SystemExit("Gemini failed 6 times. No video uploaded (to avoid repeat).")
 
 
-def horror_score(hit):
-    tags = (hit.get("tags") or "").lower()
-    return sum(1 for w in HORROR_WORDS if w in tags)
-
-
-def pixabay_video(query, path):
-    key = os.environ.get("PIXABAY_API_KEY")
-    if not key:
-        print("PIXABAY_API_KEY missing")
-        return False
-    try:
-        url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
-            {"key": key, "q": query[:100], "per_page": 30, "safesearch": "true"})
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        hits = json.load(urllib.request.urlopen(req, timeout=60)).get("hits", [])
-        hits = [h for h in hits if h.get("id") not in SEEN_CLIPS and horror_score(h) > 0]
-        hits.sort(key=lambda h: -horror_score(h))
-        top = hits[:6]
-        random.shuffle(top)
-        for h in top:
-            vids = h.get("videos", {})
-            opts = [vids[k] for k in ("large", "medium", "small") if vids.get(k, {}).get("url")]
-            hd = [o for o in opts if o.get("height", 0) >= 1080 and o.get("width", 0) <= 2000]
-            pick = (sorted(hd, key=lambda o: o.get("size", 0))[:1]
-                    or sorted(opts, key=lambda o: -o.get("height", 0))[:1] or [None])[0]
-            if not pick:
-                continue
-            req = urllib.request.Request(pick["url"], headers={"User-Agent": "Mozilla/5.0"})
-            data = urllib.request.urlopen(req, timeout=180).read()
-            if len(data) > 20000:
+def make_image(prompt, look, path, seed):
+    full = f"{prompt}. {look}. {STYLE}"
+    url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(full[:900]) +
+           f"?width=1080&height=1920&nologo=true&model=flux&seed={seed}")
+    for attempt in range(4):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            data = urllib.request.urlopen(req, timeout=150).read()
+            if len(data) > 20000 and data[:2] in (b"\xff\xd8", b"\x89P"):
                 with open(path, "wb") as fh:
                     fh.write(data)
-                SEEN_CLIPS.add(h.get("id"))
                 return True
-        print("pixabay: no usable horror video for", query)
-    except Exception as e:
-        print("pixabay failed:", query, e)
-    return False
-
-
-def fetch_clip(query, setting, path):
-    short = " ".join(query.split()[:2])
-    queries = ["horror " + query, "dark " + query, query, "horror " + short, "dark " + short,
-               "horror " + setting, "dark " + setting]
-    queries += random.sample(HORROR_QUERIES, 3)
-    for q in dict.fromkeys(queries):
-        if pixabay_video(q, path):
-            print("Pixabay clip OK for:", q)
-            return True
+            print("image attempt", attempt + 1, "bad data")
+        except Exception as e:
+            print("image attempt", attempt + 1, "failed:", e)
+        time.sleep(10)
     return False
 
 
@@ -179,10 +144,26 @@ def duration(path):
     return float(out.strip())
 
 
-def make_scene_clip(clip, audio, seconds, out):
-    vf = ("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,"
-          f"fps={FPS},{GRADE}")
-    subprocess.check_call(["ffmpeg", "-y", "-stream_loop", "-1", "-i", clip, "-i", audio,
+def make_scene_clip(img, audio, seconds, out, i):
+    n = int(seconds * FPS) + 2
+    shake_x = "9*sin(on/6)"
+    shake_y = "9*cos(on/8)"
+    cy = f"ih/2-(ih/zoom/2)+{shake_y}"
+    mode = i % 4
+    if mode == 0:    # slow zoom in
+        zp = f"z='1.10+0.25*on/{n}':x='iw/2-(iw/zoom/2)+{shake_x}':y='{cy}'"
+    elif mode == 1:  # slow zoom out
+        zp = f"z='1.35-0.25*on/{n}':x='iw/2-(iw/zoom/2)+{shake_x}':y='{cy}'"
+    elif mode == 2:  # pan left to right
+        zp = f"z=1.25:x='(iw-iw/zoom)*on/{n}+{shake_x}':y='{cy}'"
+    else:            # pan right to left
+        zp = f"z=1.25:x='(iw-iw/zoom)*(1-on/{n})+{shake_x}':y='{cy}'"
+    flicker = ("eq=brightness='-0.08+if(gt(sin(t*3.1)*sin(t*7.3),0.88),0.14,0)':"
+               "contrast=1.12:saturation=0.7:eval=frame")
+    fade_out_start = max(seconds - 0.3, 0)
+    vf = (f"scale=2160:3840,setsar=1,zoompan={zp}:d={n}:s=1080x1920:fps={FPS},"
+          f"{flicker},{GRADE},fade=t=in:d=0.3,fade=t=out:st={fade_out_start:.2f}:d=0.3")
+    subprocess.check_call(["ffmpeg", "-y", "-i", img, "-i", audio,
                            "-map", "0:v:0", "-map", "1:a:0", "-vf", vf, "-af", VOICE_AF,
                            "-t", f"{seconds:.3f}", "-c:v", "libx264", "-preset", "veryfast",
                            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-r", str(FPS), out])
@@ -196,8 +177,10 @@ def add_ambience(src, out):
           "[3]tremolo=f=0.25:d=0.9,volume=0.30[d2];"
           "[4]tremolo=f=0.10:d=0.6,volume=0.035[p1];"
           "[5]tremolo=f=0.10:d=0.6,volume=0.03[p2];"
-          "[wind][d1][d2][p1][p2]amix=inputs=5:normalize=0,volume=0.30,"
-          f"afade=t=in:d=2,afade=t=out:st={max(total - 3, 0):.2f}:d=3[amb];"
+          "[wind][d1][d2][p1][p2]amix=inputs=5:normalize=0,volume=0.30[bed];"
+          "[6]tremolo=f=1.2:d=1,volume=0.35[beat];"
+          "[7]afade=t=out:st=0.2:d=1.8,volume=1.6[boom];"
+          f"[bed][beat][boom]amix=inputs=3:normalize=0,afade=t=in:d=1,afade=t=out:st={max(total - 3, 0):.2f}:d=3[amb];"
           "[0:a][amb]amix=inputs=2:duration=first:normalize=0[a]")
     subprocess.check_call([
         "ffmpeg", "-y", "-i", src,
@@ -206,6 +189,8 @@ def add_ambience(src, out):
         "-f", "lavfi", "-i", f"sine=frequency=82:duration={t}",
         "-f", "lavfi", "-i", f"sine=frequency=220:duration={t}",
         "-f", "lavfi", "-i", f"sine=frequency=233:duration={t}",
+        "-f", "lavfi", "-i", f"sine=frequency=50:duration={t}",
+        "-f", "lavfi", "-i", "sine=frequency=38:duration=2.2",
         "-filter_complex", fc, "-map", "0:v:0", "-map", "[a]",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", out])
 
@@ -234,21 +219,23 @@ if __name__ == "__main__":
     gkey = os.environ.get("GEMINI_API_KEY")
     if not gkey:
         raise SystemExit("GEMINI_API_KEY missing")
-    title, setting, scenes = get_story(gkey)
+    title, look, scenes = get_story(gkey)
     print("Title:", title)
     clips, prev = [], None
-    for i, (text, query) in enumerate(scenes):
+    base_seed = random.randint(1, 100000)
+    for i, (text, image_prompt) in enumerate(scenes):
         asyncio.run(tts(text, f"a{i}.mp3"))
         length = duration(f"a{i}.mp3") + 0.5
-        raw = f"v{i}.mp4"
-        if not fetch_clip(query, setting, raw):
+        img = f"img{i}.jpg"
+        if not make_image(image_prompt, look, img, base_seed + i):
             if prev is None:
-                raise SystemExit("No Pixabay clip found. Check PIXABAY_API_KEY secret.")
-            print("Reusing previous clip for scene", i)
-            shutil.copy(prev, raw)
-        prev = raw
-        make_scene_clip(raw, f"a{i}.mp3", length, f"s{i}.mp4")
+                raise SystemExit("Image generation failed for first scene. Nothing uploaded.")
+            print("Reusing previous image for scene", i)
+            shutil.copy(prev, img)
+        prev = img
+        make_scene_clip(img, f"a{i}.mp3", length, f"s{i}.mp4", i)
         clips.append(f"s{i}.mp4")
+        time.sleep(3)
     with open("list.txt", "w") as f:
         f.write("".join(f"file '{c}'\n" for c in clips))
     subprocess.check_call(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt",
