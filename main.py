@@ -7,9 +7,14 @@ from googleapiclient.http import MediaFileUpload
 
 VOICE = os.environ.get("TTS_VOICE", "ur-PK-AsadNeural")
 PRIVACY = os.environ.get("PRIVACY") or "public"
-FONT = os.environ.get("SUB_FONT", "Noto Naskh Arabic")
 FPS = 30
 SEEN_CLIPS = set()
+
+HORROR_WORDS = ("horror", "dark", "scary", "creepy", "spooky", "haunted", "fog", "foggy", "mist",
+                "night", "abandoned", "ghost", "shadow", "eerie", "mystery", "gloomy", "forest",
+                "cemetery", "graveyard", "candle", "mirror", "hospital", "old", "storm", "rain")
+HORROR_QUERIES = ["horror dark", "haunted house", "dark forest fog", "creepy hallway",
+                  "abandoned building", "scary night", "foggy road night", "dark corridor"]
 
 THEMES = ["empty hospital", "abandoned school", "old well", "graveyard", "mirror",
           "midnight train", "old doll", "village at night", "elevator", "basement",
@@ -64,13 +69,18 @@ def get_story():
             theme = random.choice(THEMES)
             prompt = ("Write an original scary horror story in URDU (Urdu script) for a YouTube Short "
                       "of about 75 to 90 seconds when narrated. "
+                      "LANGUAGE RULE: use very simple, everyday spoken Urdu, the way people talk in daily life "
+                      "in Pakistan, like a friend telling a scary story. Short and easy sentences. "
+                      "Do NOT use difficult, literary, or heavy Persian/Arabic words. "
+                      "Common English words people normally use (phone, room, door, mirror, light) are fine. "
                       f"The story is set around: {theme}. "
                       "Split it into exactly 10 scenes. For each scene give the Urdu narration "
-                      "(2 or 3 sentences, around 25 to 35 words) and a stock-video search query in English. "
-                      "The query MUST be 1 to 3 simple words naming a concrete object or place that is "
-                      "literally mentioned or happening in that scene's narration, and that a stock footage "
-                      "site would have (examples: dark staircase, old mirror, foggy road, empty hospital corridor, "
-                      "candle flame, night window). No abstract words, no people's names. "
+                      "(2 or 3 short sentences, around 25 to 35 words) and a stock-video search query in English. "
+                      "The query MUST be 2 or 3 simple words for a dark, creepy, horror-looking visual that matches "
+                      "that scene, and that a stock footage site would have "
+                      "(examples: dark staircase, foggy forest night, haunted corridor, creepy old house, "
+                      "candle dark room, abandoned hospital). Always include a dark or creepy feeling. "
+                      "No abstract words, no people's names. "
                       "Also give 'setting': 1 or 2 English words for the main location of the whole story. "
                       "Strong hook in the first scene, rising tension, twist ending, no gore. "
                       f"Do NOT reuse these titles: {json.dumps(used[-20:], ensure_ascii=False)}. "
@@ -99,17 +109,26 @@ def get_story():
     raise SystemExit("Gemini failed 6 times. No video uploaded (to avoid repeat).")
 
 
-def pixabay_video(query, path):
+def horror_score(hit):
+    tags = (hit.get("tags") or "").lower()
+    return sum(1 for w in HORROR_WORDS if w in tags)
+
+
+def pixabay_video(query, path, need_horror=True):
     key = os.environ.get("PIXABAY_API_KEY")
     if not key:
         print("PIXABAY_API_KEY missing")
         return False
     try:
         url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
-            {"key": key, "q": query[:100], "per_page": 20, "safesearch": "true"})
+            {"key": key, "q": query[:100], "per_page": 30, "safesearch": "true"})
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         hits = json.load(urllib.request.urlopen(req, timeout=60)).get("hits", [])
-        top = [h for h in hits[:6] if h.get("id") not in SEEN_CLIPS]
+        hits = [h for h in hits if h.get("id") not in SEEN_CLIPS]
+        if need_horror:
+            hits = [h for h in hits if horror_score(h) > 0]
+        hits.sort(key=lambda h: -horror_score(h))
+        top = hits[:6]
         random.shuffle(top)
         for h in top:
             vids = h.get("videos", {})
@@ -126,7 +145,7 @@ def pixabay_video(query, path):
                     fh.write(data)
                 SEEN_CLIPS.add(h.get("id"))
                 return True
-        print("pixabay: no usable video for", query)
+        print("pixabay: no usable horror video for", query)
     except Exception as e:
         print("pixabay failed:", query, e)
     return False
@@ -134,7 +153,9 @@ def pixabay_video(query, path):
 
 def fetch_clip(query, setting, path):
     short = " ".join(query.split()[:2])
-    queries = [query, short, "dark " + short, setting, "dark " + setting]
+    queries = ["horror " + query, "dark " + query, query, "horror " + short, "dark " + short,
+               "horror " + setting, "dark " + setting]
+    queries += random.sample(HORROR_QUERIES, 3)
     for q in dict.fromkeys(queries):
         if pixabay_video(q, path):
             print("Pixabay clip OK for:", q)
@@ -154,28 +175,11 @@ def duration(path):
 
 def make_scene(clip, audio, seconds, out):
     vf = ("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,"
-          f"fps={FPS},eq=brightness=-0.08:saturation=0.8,vignette=PI/4,format=yuv420p")
+          f"fps={FPS},eq=brightness=-0.12:contrast=1.1:saturation=0.65,vignette=PI/3.5,format=yuv420p")
     subprocess.check_call(["ffmpeg", "-y", "-stream_loop", "-1", "-i", clip, "-i", audio,
                            "-map", "0:v:0", "-map", "1:a:0", "-vf", vf, "-af", "apad",
                            "-t", f"{seconds:.3f}", "-c:v", "libx264", "-preset", "veryfast",
                            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-r", str(FPS), out])
-
-
-def ts(t):
-    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
-
-
-def write_ass(events, path):
-    head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n\n"
-            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
-            "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, "
-            "Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Default,{FONT},78,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,2,90,90,380,1\n\n"
-            "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
-    lines = [f"Dialogue: 0,{ts(a)},{ts(b)},Default,,0,0,0,," + "{\\fad(250,250)}" + t.replace("\n", " ")
-             for a, b, t in events]
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(head + "\n".join(lines) + "\n")
 
 
 def upload(path, title):
@@ -200,7 +204,7 @@ def upload(path, title):
 if __name__ == "__main__":
     title, setting, scenes = get_story()
     print("Title:", title)
-    t0, events, clips, prev = 0.0, [], [], None
+    clips, prev = [], None
     for i, (text, query) in enumerate(scenes):
         asyncio.run(tts(text, f"a{i}.mp3"))
         raw = f"v{i}.mp4"
@@ -212,14 +216,10 @@ if __name__ == "__main__":
         prev = raw
         length = duration(f"a{i}.mp3") + 0.5
         make_scene(raw, f"a{i}.mp3", length, f"s{i}.mp4")
-        events.append((t0 + 0.05, t0 + length - 0.05, text))
         clips.append(f"s{i}.mp4")
-        t0 += length
     with open("list.txt", "w") as f:
         f.write("".join(f"file '{c}'\n" for c in clips))
-    subprocess.check_call(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "full.mp4"])
-    write_ass(events, "subs.ass")
-    subprocess.check_call(["ffmpeg", "-y", "-i", "full.mp4", "-vf", "subtitles=subs.ass",
-                           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy", "short.mp4"])
+    subprocess.check_call(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt",
+                           "-c", "copy", "short.mp4"])
     upload("short.mp4", title)
     save_used(title)
