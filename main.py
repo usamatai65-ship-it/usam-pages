@@ -194,7 +194,7 @@ def add_ambience(src, out):
     fc = ("[1]lowpass=f=350,volume=0.9[wind];"
           "[2]tremolo=f=0.12:d=0.8,volume=0.55[d1];"
           "[3]tremolo=f=0.25:d=0.9,volume=0.30[d2];"
-          "[4]tremolo=f=0.08:d=0.6,volume=0.035[p1];"
+          "[4]tremolo=f=0.10:d=0.6,volume=0.035[p1];"
           "[5]tremolo=f=0.10:d=0.6,volume=0.03[p2];"
           "[wind][d1][d2][p1][p2]amix=inputs=5:normalize=0,volume=0.30,"
           f"afade=t=in:d=2,afade=t=out:st={max(total - 3, 0):.2f}:d=3[amb];"
