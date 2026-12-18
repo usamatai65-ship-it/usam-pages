@@ -6,9 +6,13 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 VOICE = os.environ.get("TTS_VOICE", "ur-PK-AsadNeural")
+VOICE_PITCH = os.environ.get("TTS_PITCH", "-14Hz")
+VOICE_RATE = os.environ.get("TTS_RATE", "-8%")
 PRIVACY = os.environ.get("PRIVACY") or "public"
 FPS = 30
 SEEN_CLIPS = set()
+VOICE_AF = "equalizer=f=120:width_type=h:width=120:g=5,aecho=0.8:0.6:45:0.22,apad"
+GRADE = "eq=brightness=-0.10:contrast=1.1:saturation=0.65,noise=alls=9:allf=t,vignette=PI/3.5,format=yuv420p"
 
 HORROR_WORDS = ("horror", "dark", "scary", "creepy", "spooky", "haunted", "fog", "foggy", "mist",
                 "night", "abandoned", "ghost", "shadow", "eerie", "mystery", "gloomy", "forest",
@@ -16,11 +20,12 @@ HORROR_WORDS = ("horror", "dark", "scary", "creepy", "spooky", "haunted", "fog",
 HORROR_QUERIES = ["horror dark", "haunted house", "dark forest fog", "creepy hallway",
                   "abandoned building", "scary night", "foggy road night", "dark corridor"]
 
-THEMES = ["empty hospital", "abandoned school", "old well", "graveyard", "mirror",
-          "midnight train", "old doll", "village at night", "elevator", "basement",
-          "rainy night road", "old wedding house", "abandoned factory", "dark river",
-          "old radio", "empty bus stop", "locked room", "old photograph",
-          "night shift", "dark attic", "lonely highway", "old cinema"]
+THEMES = ["empty hospital night duty", "abandoned school", "old well in village", "graveyard near home",
+          "mirror in old house", "midnight train station", "old doll found in attic",
+          "village at night", "building elevator at 3 am", "basement store room",
+          "rainy night highway", "relative's old house", "closed factory night shift",
+          "river bank at night", "old radio", "empty bus stop at night", "locked room upstairs",
+          "old photograph", "hostel room", "rooftop at night", "newly rented flat", "wedding house at night"]
 
 
 def load_used():
@@ -41,7 +46,7 @@ def save_used(title):
 def pick_models(key):
     names = []
     try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}&pageSize=100"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}&pageSize=200"
         data = json.load(urllib.request.urlopen(url, timeout=30))
         for m in data.get("models", []):
             n = m["name"].split("/")[-1]
@@ -55,11 +60,8 @@ def pick_models(key):
     return list(dict.fromkeys(m for m in models if m))
 
 
-def get_story():
+def get_story(key):
     used = load_used()
-    key = os.environ.get("GEMINI_API_KEY")
-    if not key:
-        raise SystemExit("GEMINI_API_KEY missing")
     models = pick_models(key)
     print("Models to try:", models)
     for attempt in range(6):
@@ -67,28 +69,34 @@ def get_story():
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
             theme = random.choice(THEMES)
-            prompt = ("Write an original scary horror story in URDU (Urdu script) for a YouTube Short "
-                      "of about 75 to 90 seconds when narrated. "
-                      "LANGUAGE RULE: use very simple, everyday spoken Urdu, the way people talk in daily life "
-                      "in Pakistan, like a friend telling a scary story. Short and easy sentences. "
-                      "Do NOT use difficult, literary, or heavy Persian/Arabic words. "
-                      "Common English words people normally use (phone, room, door, mirror, light) are fine. "
+            prompt = ("Write an original horror story in URDU (Urdu script) for a YouTube Short of about "
+                      "75 to 90 seconds when narrated. "
+                      "LANGUAGE RULE (most important): write in very simple, plain, everyday spoken Urdu, "
+                      "exactly how people talk at home in Pakistan, like a friend telling a story on the phone. "
+                      "Use only easy common words a 10 year old understands. Short sentences, maximum 10 words each. "
+                      "Never use literary, poetic, Persian or Arabic heavy words. "
+                      "Use easy words: dar (not khauf), andhera (not zulmat), awaaz (not sada), "
+                      "achanak (not yakayak), dara dene wala (not haibatnaak), kamra, darwaza, raat, ghar. "
+                      "Common English words (phone, light, room, door, mirror) are fine. "
+                      "STYLE: it must feel like a REAL experience told in first person (main ne...), "
+                      "as if it truly happened in Pakistan. Believable details: a real sounding city or mohalla, "
+                      "time of night, ordinary objects, a friend or relative by simple name. "
+                      "Slow realistic dread, small strange things that grow. No cartoon ghosts, no woman in white. "
+                      "The ending is a chilling unresolved detail. "
                       f"The story is set around: {theme}. "
-                      "Split it into exactly 10 scenes. For each scene give the Urdu narration "
-                      "(2 or 3 short sentences, around 25 to 35 words) and a stock-video search query in English. "
-                      "The query MUST be 2 or 3 simple words for a dark, creepy, horror-looking visual that matches "
-                      "that scene, and that a stock footage site would have "
-                      "(examples: dark staircase, foggy forest night, haunted corridor, creepy old house, "
-                      "candle dark room, abandoned hospital). Always include a dark or creepy feeling. "
-                      "No abstract words, no people's names. "
-                      "Also give 'setting': 1 or 2 English words for the main location of the whole story. "
-                      "Strong hook in the first scene, rising tension, twist ending, no gore. "
+                      "Split it into exactly 10 scenes. For each scene give: 'text' = Urdu narration "
+                      "(2 or 3 short simple sentences, around 25 to 35 words); 'query' = 2 or 3 simple English words "
+                      "for a dark creepy stock-video search matching that scene "
+                      "(examples: dark corridor, foggy forest night, old house door, candle dark room). "
+                      "Also give 'setting': 1 or 2 English words for the main location. "
+                      "Strong hook in the first scene. "
                       f"Do NOT reuse these titles: {json.dumps(used[-20:], ensure_ascii=False)}. "
                       "Reply ONLY with JSON: "
-                      '{"title": "Urdu title", "setting": "...", "scenes": [{"text": "...", "query": "..."}]}')
+                      '{"title": "short simple Urdu title", "setting": "...", "scenes": '
+                      '[{"text": "...", "query": "..."}]}')
             body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
                                "generationConfig": {"responseMimeType": "application/json",
-                                                    "temperature": 1.1}}).encode()
+                                                    "temperature": 1.0}}).encode()
             req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
             data = json.load(urllib.request.urlopen(req, timeout=120))
             obj = json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
@@ -114,7 +122,7 @@ def horror_score(hit):
     return sum(1 for w in HORROR_WORDS if w in tags)
 
 
-def pixabay_video(query, path, need_horror=True):
+def pixabay_video(query, path):
     key = os.environ.get("PIXABAY_API_KEY")
     if not key:
         print("PIXABAY_API_KEY missing")
@@ -124,9 +132,7 @@ def pixabay_video(query, path, need_horror=True):
             {"key": key, "q": query[:100], "per_page": 30, "safesearch": "true"})
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         hits = json.load(urllib.request.urlopen(req, timeout=60)).get("hits", [])
-        hits = [h for h in hits if h.get("id") not in SEEN_CLIPS]
-        if need_horror:
-            hits = [h for h in hits if horror_score(h) > 0]
+        hits = [h for h in hits if h.get("id") not in SEEN_CLIPS and horror_score(h) > 0]
         hits.sort(key=lambda h: -horror_score(h))
         top = hits[:6]
         random.shuffle(top)
@@ -164,7 +170,7 @@ def fetch_clip(query, setting, path):
 
 
 async def tts(text, path):
-    await edge_tts.Communicate(text, VOICE, rate="-5%").save(path)
+    await edge_tts.Communicate(text, VOICE, rate=VOICE_RATE, pitch=VOICE_PITCH).save(path)
 
 
 def duration(path):
@@ -173,13 +179,35 @@ def duration(path):
     return float(out.strip())
 
 
-def make_scene(clip, audio, seconds, out):
+def make_scene_clip(clip, audio, seconds, out):
     vf = ("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,"
-          f"fps={FPS},eq=brightness=-0.12:contrast=1.1:saturation=0.65,vignette=PI/3.5,format=yuv420p")
+          f"fps={FPS},{GRADE}")
     subprocess.check_call(["ffmpeg", "-y", "-stream_loop", "-1", "-i", clip, "-i", audio,
-                           "-map", "0:v:0", "-map", "1:a:0", "-vf", vf, "-af", "apad",
+                           "-map", "0:v:0", "-map", "1:a:0", "-vf", vf, "-af", VOICE_AF,
                            "-t", f"{seconds:.3f}", "-c:v", "libx264", "-preset", "veryfast",
                            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-r", str(FPS), out])
+
+
+def add_ambience(src, out):
+    total = duration(src)
+    t = f"{total + 1:.2f}"
+    fc = ("[1]lowpass=f=350,volume=0.9[wind];"
+          "[2]tremolo=f=0.12:d=0.8,volume=0.55[d1];"
+          "[3]tremolo=f=0.25:d=0.9,volume=0.30[d2];"
+          "[4]tremolo=f=0.08:d=0.6,volume=0.035[p1];"
+          "[5]tremolo=f=0.10:d=0.6,volume=0.03[p2];"
+          "[wind][d1][d2][p1][p2]amix=inputs=5:normalize=0,volume=0.30,"
+          f"afade=t=in:d=2,afade=t=out:st={max(total - 3, 0):.2f}:d=3[amb];"
+          "[0:a][amb]amix=inputs=2:duration=first:normalize=0[a]")
+    subprocess.check_call([
+        "ffmpeg", "-y", "-i", src,
+        "-f", "lavfi", "-i", f"anoisesrc=color=brown:amplitude=0.6:duration={t}",
+        "-f", "lavfi", "-i", f"sine=frequency=55:duration={t}",
+        "-f", "lavfi", "-i", f"sine=frequency=82:duration={t}",
+        "-f", "lavfi", "-i", f"sine=frequency=220:duration={t}",
+        "-f", "lavfi", "-i", f"sine=frequency=233:duration={t}",
+        "-filter_complex", fc, "-map", "0:v:0", "-map", "[a]",
+        "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", out])
 
 
 def upload(path, title):
@@ -190,8 +218,9 @@ def upload(path, title):
                         scopes=["https://www.googleapis.com/auth/youtube.upload"])
     yt = build("youtube", "v3", credentials=creds)
     body = {"snippet": {"title": f"{title} #Shorts"[:100],
-                        "description": "ہارر کہانی #Shorts #horror #urdu #scary #ڈراؤنی_کہانی",
-                        "tags": ["horror", "urdu horror", "scary", "shorts"], "categoryId": "24"},
+                        "description": "ڈراؤنی کہانی (فرضی کہانی) #Shorts #horror #urdu #scary #ڈراؤنی_کہانی",
+                        "tags": ["horror", "urdu horror", "scary", "shorts", "horror story"],
+                        "categoryId": "24"},
             "status": {"privacyStatus": PRIVACY, "selfDeclaredMadeForKids": False}}
     req = yt.videos().insert(part="snippet,status", body=body,
                              media_body=MediaFileUpload(path, mimetype="video/mp4", resumable=True))
@@ -202,11 +231,15 @@ def upload(path, title):
 
 
 if __name__ == "__main__":
-    title, setting, scenes = get_story()
+    gkey = os.environ.get("GEMINI_API_KEY")
+    if not gkey:
+        raise SystemExit("GEMINI_API_KEY missing")
+    title, setting, scenes = get_story(gkey)
     print("Title:", title)
     clips, prev = [], None
     for i, (text, query) in enumerate(scenes):
         asyncio.run(tts(text, f"a{i}.mp3"))
+        length = duration(f"a{i}.mp3") + 0.5
         raw = f"v{i}.mp4"
         if not fetch_clip(query, setting, raw):
             if prev is None:
@@ -214,12 +247,12 @@ if __name__ == "__main__":
             print("Reusing previous clip for scene", i)
             shutil.copy(prev, raw)
         prev = raw
-        length = duration(f"a{i}.mp3") + 0.5
-        make_scene(raw, f"a{i}.mp3", length, f"s{i}.mp4")
+        make_scene_clip(raw, f"a{i}.mp3", length, f"s{i}.mp4")
         clips.append(f"s{i}.mp4")
     with open("list.txt", "w") as f:
         f.write("".join(f"file '{c}'\n" for c in clips))
     subprocess.check_call(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt",
-                           "-c", "copy", "short.mp4"])
+                           "-c", "copy", "full.mp4"])
+    add_ambience("full.mp4", "short.mp4")
     upload("short.mp4", title)
     save_used(title)
