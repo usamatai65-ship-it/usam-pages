@@ -5,12 +5,16 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-VOICE = os.environ.get("TTS_VOICE", "ur-PK-AsadNeural")
-VOICE_PITCH = os.environ.get("TTS_PITCH", "-14Hz")
-VOICE_RATE = os.environ.get("TTS_RATE", "-8%")
+VOICES = {"male": ("ur-PK-AsadNeural", "-8Hz", "-5%"),
+          "female": ("ur-PK-UzmaNeural", "-2Hz", "-5%")}
+GENDER = os.environ.get("NARRATOR") or random.choice(["male", "female"])
+if GENDER not in VOICES:
+    GENDER = "male"
+VOICE, VOICE_PITCH, VOICE_RATE = VOICES[GENDER]
 PRIVACY = os.environ.get("PRIVACY") or "public"
 FPS = 30
-VOICE_AF = "equalizer=f=120:width_type=h:width=120:g=5,aecho=0.8:0.6:45:0.22,apad"
+VOICE_AF = ("highpass=f=70,equalizer=f=150:width_type=h:width=150:g=3,"
+            "acompressor=threshold=-18dB:ratio=3,volume=1.5,apad")
 GRADE = "noise=alls=8:allf=t,vignette=PI/3.5,format=yuv420p"
 STYLE = ("dark horror, cinematic, photorealistic, low light, heavy shadows, film grain, "
          "foggy, moody, vertical composition, no text, no watermark, no close-up faces")
@@ -79,6 +83,7 @@ def get_story(key):
                       "time of night, ordinary objects, a friend or relative by simple name. "
                       "Slow realistic dread, small strange things that grow. No cartoon ghosts, no woman in white. "
                       "The ending is a chilling unresolved detail. "
+                      f"The narrator is a {'man' if GENDER == 'male' else 'woman'}, so use correct Urdu grammar for that gender (main gaya or main gayi, mera or meri). "
                       f"The story is set around: {theme}. "
                       "Split it into exactly 10 scenes. For each scene give: "
                       "'text' = Urdu narration (scene 1: hook as above; other scenes: 2 or 3 short simple sentences, "
@@ -102,7 +107,7 @@ def get_story(key):
             title = (obj.get("title") or "").strip()
             look = (obj.get("look") or theme).strip()
             if title and title not in used and len(scenes) >= 6:
-                print("Story from Gemini:", model, "| scenes:", len(scenes))
+                print("Story from Gemini:", model, "| narrator:", GENDER, "| scenes:", len(scenes))
                 return title, look, scenes
             print("Gemini attempt", attempt + 1, "gave unusable story")
         except urllib.error.HTTPError as e:
@@ -172,13 +177,13 @@ def make_scene_clip(img, audio, seconds, out, i):
 def add_ambience(src, out):
     total = duration(src)
     t = f"{total + 1:.2f}"
-    fc = ("[1]lowpass=f=350,volume=0.9[wind];"
+    fc = ("[1]lowpass=f=350,volume=0.10[wind];"
           "[2]tremolo=f=0.12:d=0.8,volume=0.55[d1];"
           "[3]tremolo=f=0.25:d=0.9,volume=0.30[d2];"
           "[4]tremolo=f=0.10:d=0.6,volume=0.035[p1];"
           "[5]tremolo=f=0.10:d=0.6,volume=0.03[p2];"
-          "[wind][d1][d2][p1][p2]amix=inputs=5:normalize=0,volume=0.30[bed];"
-          "[6]tremolo=f=1.2:d=1,volume=0.35[beat];"
+          "[wind][d1][d2][p1][p2]amix=inputs=5:normalize=0,volume=0.15[bed];"
+          "[6]tremolo=f=1.2:d=1,volume=0.12[beat];"
           "[7]afade=t=out:st=0.2:d=1.8,volume=1.6[boom];"
           f"[bed][beat][boom]amix=inputs=3:normalize=0,afade=t=in:d=1,afade=t=out:st={max(total - 3, 0):.2f}:d=3[amb];"
           "[0:a][amb]amix=inputs=2:duration=first:normalize=0[a]")
@@ -198,48 +203,4 @@ def add_ambience(src, out):
 def upload(path, title):
     creds = Credentials(None, refresh_token=os.environ["YT_REFRESH_TOKEN"],
                         token_uri="https://oauth2.googleapis.com/token",
-                        client_id=os.environ["YT_CLIENT_ID"],
-                        client_secret=os.environ["YT_CLIENT_SECRET"],
-                        scopes=["https://www.googleapis.com/auth/youtube.upload"])
-    yt = build("youtube", "v3", credentials=creds)
-    body = {"snippet": {"title": f"{title} #Shorts"[:100],
-                        "description": "ڈراؤنی کہانی (فرضی کہانی) #Shorts #horror #urdu #scary #ڈراؤنی_کہانی",
-                        "tags": ["horror", "urdu horror", "scary", "shorts", "horror story"],
-                        "categoryId": "24"},
-            "status": {"privacyStatus": PRIVACY, "selfDeclaredMadeForKids": False}}
-    req = yt.videos().insert(part="snippet,status", body=body,
-                             media_body=MediaFileUpload(path, mimetype="video/mp4", resumable=True))
-    resp = None
-    while resp is None:
-        _, resp = req.next_chunk()
-    print("Uploaded: https://youtube.com/shorts/" + resp["id"])
-
-
-if __name__ == "__main__":
-    gkey = os.environ.get("GEMINI_API_KEY")
-    if not gkey:
-        raise SystemExit("GEMINI_API_KEY missing")
-    title, look, scenes = get_story(gkey)
-    print("Title:", title)
-    clips, prev = [], None
-    base_seed = random.randint(1, 100000)
-    for i, (text, image_prompt) in enumerate(scenes):
-        asyncio.run(tts(text, f"a{i}.mp3"))
-        length = duration(f"a{i}.mp3") + 0.5
-        img = f"img{i}.jpg"
-        if not make_image(image_prompt, look, img, base_seed + i):
-            if prev is None:
-                raise SystemExit("Image generation failed for first scene. Nothing uploaded.")
-            print("Reusing previous image for scene", i)
-            shutil.copy(prev, img)
-        prev = img
-        make_scene_clip(img, f"a{i}.mp3", length, f"s{i}.mp4", i)
-        clips.append(f"s{i}.mp4")
-        time.sleep(3)
-    with open("list.txt", "w") as f:
-        f.write("".join(f"file '{c}'\n" for c in clips))
-    subprocess.check_call(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt",
-                           "-c", "copy", "full.mp4"])
-    add_ambience("full.mp4", "short.mp4")
-    upload("short.mp4", title)
-    save_used(title)
+                        client_id=os.environ["YT_CLIENT_
