@@ -63,6 +63,7 @@ def get_story(key):
     used = load_used()
     models = pick_models(key)
     print("Models to try:", models)
+    narrator = "man" if GENDER == "male" else "woman"
     for attempt in range(6):
         model = models[attempt % len(models)]
         try:
@@ -83,7 +84,8 @@ def get_story(key):
                       "time of night, ordinary objects, a friend or relative by simple name. "
                       "Slow realistic dread, small strange things that grow. No cartoon ghosts, no woman in white. "
                       "The ending is a chilling unresolved detail. "
-                      f"The narrator is a {'man' if GENDER == 'male' else 'woman'}, so use correct Urdu grammar for that gender (main gaya or main gayi, mera or meri). "
+                      f"The narrator is a {narrator}, so use correct Urdu grammar for that gender "
+                      "(main gaya or main gayi, mera or meri). "
                       f"The story is set around: {theme}. "
                       "Split it into exactly 10 scenes. For each scene give: "
                       "'text' = Urdu narration (scene 1: hook as above; other scenes: 2 or 3 short simple sentences, "
@@ -185,7 +187,8 @@ def add_ambience(src, out):
           "[wind][d1][d2][p1][p2]amix=inputs=5:normalize=0,volume=0.15[bed];"
           "[6]tremolo=f=1.2:d=1,volume=0.12[beat];"
           "[7]afade=t=out:st=0.2:d=1.8,volume=1.6[boom];"
-          f"[bed][beat][boom]amix=inputs=3:normalize=0,afade=t=in:d=1,afade=t=out:st={max(total - 3, 0):.2f}:d=3[amb];"
+          f"[bed][beat][boom]amix=inputs=3:normalize=0,afade=t=in:d=1,"
+          f"afade=t=out:st={max(total - 3, 0):.2f}:d=3[amb];"
           "[0:a][amb]amix=inputs=2:duration=first:normalize=0[a]")
     subprocess.check_call([
         "ffmpeg", "-y", "-i", src,
@@ -201,6 +204,57 @@ def add_ambience(src, out):
 
 
 def upload(path, title):
-    creds = Credentials(None, refresh_token=os.environ["YT_REFRESH_TOKEN"],
-                        token_uri="https://oauth2.googleapis.com/token",
-                        client_id=os.environ["YT_CLIENT_
+    refresh = os.environ["YT_REFRESH_TOKEN"]
+    cid = os.environ["YT_CLIENT_ID"]
+    csecret = os.environ["YT_CLIENT_SECRET"]
+    token_url = "https://oauth2.googleapis.com/token"
+    scope_url = "https://www.googleapis.com/auth/youtube.upload"
+    creds = Credentials(None,
+                        refresh_token=refresh,
+                        token_uri=token_url,
+                        client_id=cid,
+                        client_secret=csecret,
+                        scopes=[scope_url])
+    yt = build("youtube", "v3", credentials=creds)
+    desc = "ڈراؤنی کہانی (فرضی کہانی) #Shorts #horror #urdu #scary #ڈراؤنی_کہانی"
+    body = {"snippet": {"title": f"{title} #Shorts"[:100],
+                        "description": desc,
+                        "tags": ["horror", "urdu horror", "scary", "shorts", "horror story"],
+                        "categoryId": "24"},
+            "status": {"privacyStatus": PRIVACY, "selfDeclaredMadeForKids": False}}
+    media = MediaFileUpload(path, mimetype="video/mp4", resumable=True)
+    req = yt.videos().insert(part="snippet,status", body=body, media_body=media)
+    resp = None
+    while resp is None:
+        _, resp = req.next_chunk()
+    print("Uploaded: https://youtube.com/shorts/" + resp["id"])
+
+
+if __name__ == "__main__":
+    gkey = os.environ.get("GEMINI_API_KEY")
+    if not gkey:
+        raise SystemExit("GEMINI_API_KEY missing")
+    title, look, scenes = get_story(gkey)
+    print("Title:", title)
+    clips, prev = [], None
+    base_seed = random.randint(1, 100000)
+    for i, (text, image_prompt) in enumerate(scenes):
+        asyncio.run(tts(text, f"a{i}.mp3"))
+        length = duration(f"a{i}.mp3") + 0.5
+        img = f"img{i}.jpg"
+        if not make_image(image_prompt, look, img, base_seed + i):
+            if prev is None:
+                raise SystemExit("Image generation failed for first scene. Nothing uploaded.")
+            print("Reusing previous image for scene", i)
+            shutil.copy(prev, img)
+        prev = img
+        make_scene_clip(img, f"a{i}.mp3", length, f"s{i}.mp4", i)
+        clips.append(f"s{i}.mp4")
+        time.sleep(3)
+    with open("list.txt", "w") as f:
+        f.write("".join(f"file '{c}'\n" for c in clips))
+    subprocess.check_call(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt",
+                           "-c", "copy", "full.mp4"])
+    add_ambience("full.mp4", "short.mp4")
+    upload("short.mp4", title)
+    save_used(title)
