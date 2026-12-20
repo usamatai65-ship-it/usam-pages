@@ -1,3 +1,7 @@
-edge-tts
+requests
+gTTS
+Pillow
+arabic-reshaper
+python-bidi
 google-api-python-client
 google-auth
