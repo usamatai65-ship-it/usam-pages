@@ -1,4 +1,4 @@
-import asyncio, json, os, random, shutil, subprocess, time, urllib.error, urllib.parse, urllib.request
+import asyncio, base64, json, os, random, shutil, subprocess, time, urllib.error, urllib.parse, urllib.request
 
 import edge_tts
 from google.oauth2.credentials import Credentials
@@ -16,15 +16,49 @@ FPS = 30
 VOICE_AF = ("highpass=f=70,equalizer=f=150:width_type=h:width=150:g=3,"
             "acompressor=threshold=-18dB:ratio=3,volume=1.5,apad")
 GRADE = "noise=alls=8:allf=t,vignette=PI/3.5,format=yuv420p"
-STYLE = ("dark horror, cinematic, photorealistic, low light, heavy shadows, film grain, "
-         "foggy, moody, vertical composition, no text, no watermark, no close-up faces")
+BASE_STYLE = ("dark horror, low light, heavy shadows, film grain, moody, vertical composition, "
+              "no text, no watermark, no close-up faces")
+
+# Har video ka apna visual style (image prompt text, ffmpeg colour filter)
+VISUALS = [
+    ("grainy found footage VHS look, tracking noise, washed out colours, handheld camera",
+     "gblur=sigma=0.8,eq=saturation=0.6,colorbalance=rs=0.06:bs=-0.06"),
+    ("CCTV security camera night vision, green tint, wide angle, high angle view",
+     "hue=s=0,colorbalance=gs=0.30:gm=0.30"),
+    ("old 1990s flash photograph, faded colours, harsh flash, snapshot look",
+     "colorbalance=rs=0.08:bs=-0.08,eq=saturation=0.75"),
+    ("cinematic dark teal and orange grading, volumetric fog, photorealistic",
+     "colorbalance=bs=0.10:rs=-0.05"),
+    ("analog horror, desaturated, liminal empty space, cold fluorescent light",
+     "eq=saturation=0.35"),
+]
+VISUAL_TEXT, VISUAL_FX = random.choice(VISUALS)
+
+# Har video ka alag story format (yehi "alag level" ka asli raaz hai)
+FORMATS = [
+    "RULES STORY: the narrator was given a list of simple rules for a place (night duty, rented flat, "
+    "hostel, old house). Each scene reveals one rule and what happened when it was broken or kept.",
+    "VOICE NOTE: the narrator got a WhatsApp voice note from a number that cannot exist "
+    "(a dead relative or his own number). Each scene is what the voice said or what happened after playing it.",
+    "CCTV: the narrator works night duty and watches CCTV or a baby monitor or a dashcam. "
+    "He slowly notices something on the screen that should not be there.",
+    "SECOND HAND ITEM: the narrator bought a used phone, mirror, cupboard or camera online (OLX). "
+    "Strange things begin that connect to its old owner.",
+    "PHONE CALL AT 3 AM: someone calls with a familiar voice and asks for a small strange favour. "
+    "The caller is not who they say.",
+    "FAMILY SECRET: during a wedding or a visit to a relative's house, the narrator finds a locked room, "
+    "a photo or a habit of the family that nobody explains.",
+    "LOOP: the narrator keeps living the same night again and again with one small thing changing each time.",
+]
 
 THEMES = ["empty hospital night duty", "abandoned school", "old well in village", "graveyard near home",
           "mirror in old house", "midnight train station", "old doll found in attic",
           "village at night", "building elevator at 3 am", "basement store room",
           "rainy night highway", "relative's old house", "closed factory night shift",
           "river bank at night", "old radio", "empty bus stop at night", "locked room upstairs",
-          "old photograph", "hostel room", "rooftop at night", "newly rented flat", "wedding house at night"]
+          "old photograph", "hostel room", "rooftop at night", "newly rented flat",
+          "wedding house at night", "load shedding night", "university hostel corridor",
+          "petrol pump at 4 am", "old cinema hall", "mosque at fajr time with nobody inside"]
 
 
 def load_used():
@@ -69,20 +103,25 @@ def get_story(key):
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
             theme = random.choice(THEMES)
+            fmt = random.choice(FORMATS)
             prompt = ("Write an original horror story in URDU (Urdu script) for a YouTube Short of about "
                       "70 to 85 seconds when narrated. "
+                      f"STORY FORMAT (follow it): {fmt} "
                       "HOOK RULE (very important): scene 1 must be a shocking hook of only 1 or 2 very short "
                       "sentences (12 to 20 words) that shows the scariest or strangest moment of the story, "
                       "so the viewer must keep listening to know what happened. Then the story continues from the beginning. "
+                      "TWIST RULE: the last scene must reveal one small chilling detail that changes the meaning of "
+                      "the hook in scene 1, so the viewer wants to watch the Short again. Do not explain the ghost. "
                       "LANGUAGE RULE: write in very simple, plain, everyday spoken Urdu, "
                       "exactly how people talk at home in Pakistan, like a friend telling a story on the phone. "
                       "Use only easy common words a 10 year old understands. Short sentences, maximum 10 words each. "
                       "Never use literary, poetic, Persian or Arabic heavy words. "
-                      "Common English words (phone, light, room, door, mirror) are fine. "
+                      "Common English words (phone, light, room, door, mirror, camera, voice note) are fine. "
                       "STYLE: it must feel like a REAL experience told in first person (main ne...), "
                       "as if it truly happened in Pakistan. Believable details: a real sounding city or mohalla, "
                       "time of night, ordinary objects, a friend or relative by simple name. "
-                      "Slow realistic dread, small strange things that grow. No cartoon ghosts, no woman in white. "
+                      "Slow realistic dread, small strange things that grow. No cartoon ghosts, no woman in white, "
+                      "no cheap jump scares, no gore. "
                       "The ending is a chilling unresolved detail. "
                       f"The narrator is a {narrator}, so use correct Urdu grammar for that gender "
                       "(main gaya or main gayi, mera or meri). "
@@ -110,6 +149,7 @@ def get_story(key):
             look = (obj.get("look") or theme).strip()
             if title and title not in used and len(scenes) >= 6:
                 print("Story from Gemini:", model, "| narrator:", GENDER, "| scenes:", len(scenes))
+                print("Format:", fmt.split(":")[0], "| visual:", VISUAL_TEXT.split(",")[0])
                 return title, look, scenes
             print("Gemini attempt", attempt + 1, "gave unusable story")
         except urllib.error.HTTPError as e:
@@ -122,22 +162,78 @@ def get_story(key):
     raise SystemExit("Gemini failed 6 times. No video uploaded (to avoid repeat).")
 
 
-def make_image(prompt, look, path, seed):
-    full = f"{prompt}. {look}. {STYLE}"
+# ---------------- IMAGE PROVIDERS (ek fail ho to agla try hota hai) ----------------
+
+def _save_image(data, path):
+    if len(data) > 20000 and data[:2] in (b"\xff\xd8", b"\x89P"):
+        with open(path, "wb") as fh:
+            fh.write(data)
+        return True
+    return False
+
+
+def _try_hf(full, path, seed):
+    token = os.environ.get("HF_TOKEN")
+    if not token:
+        return None
+    model = os.environ.get("HF_IMAGE_MODEL") or "black-forest-labs/FLUX.1-schnell"
+    url = f"https://router.huggingface.co/hf-inference/models/{model}"
+    body = json.dumps({"inputs": full[:900],
+                       "parameters": {"width": 768, "height": 1344, "seed": seed}}).encode()
+    req = urllib.request.Request(url, body, {"Authorization": "Bearer " + token,
+                                             "Content-Type": "application/json",
+                                             "Accept": "image/jpeg"})
+    return _save_image(urllib.request.urlopen(req, timeout=150).read(), path)
+
+
+def _try_cf(full, path, seed):
+    acc, token = os.environ.get("CF_ACCOUNT_ID"), os.environ.get("CF_API_TOKEN")
+    if not acc or not token:
+        return None
+    url = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    body = json.dumps({"prompt": full[:900], "steps": 6}).encode()
+    req = urllib.request.Request(url, body, {"Authorization": "Bearer " + token,
+                                             "Content-Type": "application/json"})
+    res = json.load(urllib.request.urlopen(req, timeout=150))
+    return _save_image(base64.b64decode(res["result"]["image"]), path)
+
+
+def _try_pollinations(full, path, seed):
     url = ("https://image.pollinations.ai/prompt/" + urllib.parse.quote(full[:900]) +
            f"?width=1080&height=1920&nologo=true&model=flux&seed={seed}")
-    for attempt in range(4):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            data = urllib.request.urlopen(req, timeout=150).read()
-            if len(data) > 20000 and data[:2] in (b"\xff\xd8", b"\x89P"):
-                with open(path, "wb") as fh:
-                    fh.write(data)
-                return True
-            print("image attempt", attempt + 1, "bad data")
-        except Exception as e:
-            print("image attempt", attempt + 1, "failed:", e)
-        time.sleep(10)
+    headers = {"User-Agent": "Mozilla/5.0"}
+    if os.environ.get("POLLINATIONS_KEY"):
+        headers["Authorization"] = "Bearer " + os.environ["POLLINATIONS_KEY"]
+    req = urllib.request.Request(url, headers=headers)
+    return _save_image(urllib.request.urlopen(req, timeout=150).read(), path)
+
+
+PROVIDERS = [("huggingface", _try_hf), ("cloudflare", _try_cf), ("pollinations", _try_pollinations)]
+DEAD = set()
+
+
+def make_image(prompt, look, path, seed):
+    full = f"{prompt}. {look}. {VISUAL_TEXT}. {BASE_STYLE}"
+    for name, fn in PROVIDERS:
+        if name in DEAD:
+            continue
+        for attempt in range(2):
+            try:
+                ok = fn(full, path, seed)
+                if ok is None:  # is provider ki key set nahi hai
+                    DEAD.add(name)
+                    break
+                if ok:
+                    return True
+                print(name, "attempt", attempt + 1, "bad data")
+            except urllib.error.HTTPError as e:
+                print(name, "attempt", attempt + 1, "failed: HTTP", e.code)
+                if e.code in (401, 402, 403):  # payment / key masla: dobara try bekaar
+                    DEAD.add(name)
+                    break
+            except Exception as e:
+                print(name, "attempt", attempt + 1, "failed:", e)
+            time.sleep(8)
     return False
 
 
@@ -168,8 +264,9 @@ def make_scene_clip(img, audio, seconds, out, i):
     flicker = ("eq=brightness='-0.08+if(gt(sin(t*3.1)*sin(t*7.3),0.88),0.14,0)':"
                "contrast=1.12:saturation=0.7:eval=frame")
     fade_out_start = max(seconds - 0.3, 0)
-    vf = (f"scale=2160:3840,setsar=1,zoompan={zp}:d={n}:s=1080x1920:fps={FPS},"
-          f"{flicker},{GRADE},fade=t=in:d=0.3,fade=t=out:st={fade_out_start:.2f}:d=0.3")
+    vf = (f"scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,setsar=1,"
+          f"zoompan={zp}:d={n}:s=1080x1920:fps={FPS},"
+          f"{flicker},{VISUAL_FX},{GRADE},fade=t=in:d=0.3,fade=t=out:st={fade_out_start:.2f}:d=0.3")
     subprocess.check_call(["ffmpeg", "-y", "-i", img, "-i", audio,
                            "-map", "0:v:0", "-map", "1:a:0", "-vf", vf, "-af", VOICE_AF,
                            "-t", f"{seconds:.3f}", "-c:v", "libx264", "-preset", "veryfast",
@@ -219,7 +316,8 @@ def upload(path, title):
     desc = "ڈراؤنی کہانی (فرضی کہانی) #Shorts #horror #urdu #scary #ڈراؤنی_کہانی"
     body = {"snippet": {"title": f"{title} #Shorts"[:100],
                         "description": desc,
-                        "tags": ["horror", "urdu horror", "scary", "shorts", "horror story"],
+                        "tags": ["horror", "urdu horror", "scary", "shorts", "horror story",
+                                 "creepypasta", "pakistan horror"],
                         "categoryId": "24"},
             "status": {"privacyStatus": PRIVACY, "selfDeclaredMadeForKids": False}}
     media = MediaFileUpload(path, mimetype="video/mp4", resumable=True)
@@ -234,6 +332,8 @@ if __name__ == "__main__":
     gkey = os.environ.get("GEMINI_API_KEY")
     if not gkey:
         raise SystemExit("GEMINI_API_KEY missing")
+    if not any(os.environ.get(k) for k in ("HF_TOKEN", "CF_API_TOKEN", "POLLINATIONS_KEY")):
+        print("WARNING: no image key set (HF_TOKEN / CF_API_TOKEN). Only anonymous Pollinations will be tried.")
     title, look, scenes = get_story(gkey)
     print("Title:", title)
     clips, prev = [], None
