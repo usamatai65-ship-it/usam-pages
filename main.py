@@ -208,7 +208,50 @@ def _try_pollinations(full, path, seed):
     return _save_image(urllib.request.urlopen(req, timeout=150).read(), path)
 
 
-PROVIDERS = [("huggingface", _try_hf), ("cloudflare", _try_cf), ("pollinations", _try_pollinations)]
+STOCK_QUERIES = ["dark foggy night", "abandoned building night", "dark empty corridor",
+                 "creepy old house night", "foggy forest night", "empty street night fog",
+                 "dark room window moonlight", "abandoned hospital", "old rusty door dark",
+                 "misty graveyard night"]
+
+
+def _download(url, headers=None):
+    h = {"User-Agent": "Mozilla/5.0"}
+    h.update(headers or {})
+    return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=90).read()
+
+
+def _try_pixabay(full, path, seed):
+    key = os.environ.get("PIXABAY_API_KEY")
+    if not key:
+        return None
+    rnd = random.Random(seed)
+    q = urllib.parse.quote(rnd.choice(STOCK_QUERIES))
+    url = (f"https://pixabay.com/api/?key={key}&q={q}&image_type=photo"
+           "&orientation=vertical&per_page=30&safesearch=true")
+    hits = json.loads(_download(url)).get("hits", [])
+    if not hits:
+        return False
+    pic = rnd.choice(hits)
+    return _save_image(_download(pic.get("largeImageURL") or pic["webformatURL"]), path)
+
+
+def _try_pexels(full, path, seed):
+    key = os.environ.get("PEXELS_API_KEY")
+    if not key:
+        return None
+    rnd = random.Random(seed)
+    q = urllib.parse.quote(rnd.choice(STOCK_QUERIES))
+    url = f"https://api.pexels.com/v1/search?query={q}&orientation=portrait&per_page=30"
+    photos = json.loads(_download(url, {"Authorization": key})).get("photos", [])
+    if not photos:
+        return False
+    src = rnd.choice(photos)["src"]
+    return _save_image(_download(src.get("large2x") or src["large"]), path)
+
+
+# AI providers pehle, stock photos aakhri backup
+PROVIDERS = [("huggingface", _try_hf), ("cloudflare", _try_cf), ("pollinations", _try_pollinations),
+             ("pixabay", _try_pixabay), ("pexels", _try_pexels)]
 DEAD = set()
 
 
@@ -333,7 +376,7 @@ if __name__ == "__main__":
     if not gkey:
         raise SystemExit("GEMINI_API_KEY missing")
     if not any(os.environ.get(k) for k in ("HF_TOKEN", "CF_API_TOKEN", "POLLINATIONS_KEY")):
-        print("WARNING: no image key set (HF_TOKEN / CF_API_TOKEN). Only anonymous Pollinations will be tried.")
+        print("WARNING: no AI image key set (HF_TOKEN / CF_API_TOKEN). Stock photos (Pixabay/Pexels) will be the fallback.")
     title, look, scenes = get_story(gkey)
     print("Title:", title)
     clips, prev = [], None
