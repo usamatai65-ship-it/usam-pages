@@ -105,13 +105,21 @@ def get_story(key):
             theme = random.choice(THEMES)
             fmt = random.choice(FORMATS)
             prompt = ("Write an original horror story in URDU (Urdu script) for a YouTube Short of about "
-                      "70 to 85 seconds when narrated. "
+                      "45 to 60 seconds when narrated (short and tight, no filler). "
                       f"STORY FORMAT (follow it): {fmt} "
                       "HOOK RULE (very important): scene 1 must be a shocking hook of only 1 or 2 very short "
                       "sentences (12 to 20 words) that shows the scariest or strangest moment of the story, "
                       "so the viewer must keep listening to know what happened. Then the story continues from the beginning. "
                       "TWIST RULE: the last scene must reveal one small chilling detail that changes the meaning of "
                       "the hook in scene 1, so the viewer wants to watch the Short again. Do not explain the ghost. "
+                      "QUALITY RULES (very important): the story must be about ONE very specific, unusual, "
+                      "concrete thing (an exact object, an exact sentence someone said, an exact number or time), "
+                      "not a generic haunted place. Give the narrator one simple name and one clear reason to be there. "
+                      "Every scene must raise the fear or reveal one NEW strange fact, no scene may repeat the previous one. "
+                      "Make the viewer ask a question in their mind in scene 1 and answer it only in the last scene. "
+                      "Use at least two small real details that feel true (a brand of tea, a number plate ending, "
+                      "a sound of a specific thing). Avoid clichés: no 'saaya', no 'ajeeb si awaaz aayi', "
+                      "no 'mere dil ki dhadkan tez ho gayi'. "
                       "LANGUAGE RULE: write in very simple, plain, everyday spoken Urdu, "
                       "exactly how people talk at home in Pakistan, like a friend telling a story on the phone. "
                       "Use only easy common words a 10 year old understands. Short sentences, maximum 10 words each. "
@@ -126,16 +134,21 @@ def get_story(key):
                       f"The narrator is a {narrator}, so use correct Urdu grammar for that gender "
                       "(main gaya or main gayi, mera or meri). "
                       f"The story is set around: {theme}. "
-                      "Split it into exactly 10 scenes. For each scene give: "
+                      "Split it into exactly 8 scenes. For each scene give: "
                       "'text' = Urdu narration (scene 1: hook as above; other scenes: 2 or 3 short simple sentences, "
-                      "25 to 35 words); "
+                      "18 to 26 words); "
                       "'image' = an English image prompt (15 to 30 words) describing exactly what is visible in that "
-                      "scene: place, objects, lighting, mood. Show objects, places or people only from behind or as "
+                      "scene: place, objects, lighting, mood. The image of scene 1 is also the video thumbnail, so it must be "
+                      "the single most terrifying image: a dark doorway or corridor with a tall black silhouette standing "
+                      "far away, or an unnatural shape in the dark, strong contrast, deep shadows, dread. "
+                      "Show objects, places or people only from behind or as "
                       "silhouettes, never clear faces. The image must match the narration of that scene. "
                       "Also give 'look': one English sentence describing the shared visual look of the whole story "
                       "(location type, colours, time of night) so all images feel like one story. "
                       f"Do NOT reuse these titles: {json.dumps(used[-20:], ensure_ascii=False)}. "
-                      "Title: short, simple, curiosity creating Urdu title. "
+                      "Title: 4 to 8 Urdu words that create a strong question or fear, using the single most "
+                      "disturbing specific detail of the story (example style: a number, a time, a strange order), "
+                      "never a generic title like 'ek darawni raat'. "
                       "Reply ONLY with JSON: "
                       '{"title": "...", "look": "...", "scenes": [{"text": "...", "image": "..."}]}')
             body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
@@ -343,7 +356,14 @@ def add_ambience(src, out):
         "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", out])
 
 
-def upload(path, title):
+def make_thumb(src, out):
+    vf = ("scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+          "eq=contrast=1.3:brightness=-0.10:saturation=0.55,"
+          "colorbalance=rs=0.10:bs=-0.08,vignette=PI/3,noise=alls=10:allf=t")
+    subprocess.check_call(["ffmpeg", "-y", "-i", src, "-vf", vf, "-frames:v", "1", "-q:v", "3", out])
+
+
+def upload(path, title, thumb=None):
     refresh = os.environ["YT_REFRESH_TOKEN"]
     cid = os.environ["YT_CLIENT_ID"]
     csecret = os.environ["YT_CLIENT_SECRET"]
@@ -369,6 +389,13 @@ def upload(path, title):
     while resp is None:
         _, resp = req.next_chunk()
     print("Uploaded: https://youtube.com/shorts/" + resp["id"])
+    if thumb:
+        try:
+            yt.thumbnails().set(videoId=resp["id"],
+                                media_body=MediaFileUpload(thumb, mimetype="image/jpeg")).execute()
+            print("Thumbnail set")
+        except Exception as e:
+            print("Thumbnail failed (channel may need phone verification):", e)
 
 
 if __name__ == "__main__":
@@ -399,5 +426,11 @@ if __name__ == "__main__":
     subprocess.check_call(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt",
                            "-c", "copy", "full.mp4"])
     add_ambience("full.mp4", "short.mp4")
-    upload("short.mp4", title)
+    try:
+        make_thumb("img0.jpg", "thumb.jpg")
+        thumb = "thumb.jpg"
+    except Exception as e:
+        print("Thumb creation failed:", e)
+        thumb = None
+    upload("short.mp4", title, thumb)
     save_used(title)
