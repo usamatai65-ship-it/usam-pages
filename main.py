@@ -34,7 +34,7 @@ VISUALS = [
 ]
 VISUAL_TEXT, VISUAL_FX = random.choice(VISUALS)
 
-# Har video ka alag story format (yehi "alag level" ka asli raaz hai)
+# Har video ka alag story format
 FORMATS = [
     "RULES STORY: the narrator was given a list of simple rules for a place (night duty, rented flat, "
     "hostel, old house). Each scene reveals one rule and what happened when it was broken or kept.",
