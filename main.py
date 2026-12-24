@@ -5,12 +5,25 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-VOICES = {"male": ("ur-PK-AsadNeural", "-8Hz", "-5%"),
-          "female": ("ur-PK-UzmaNeural", "-2Hz", "-5%")}
-GENDER = os.environ.get("NARRATOR") or random.choice(["male", "female"])
-if GENDER not in VOICES:
-    GENDER = "male"
-VOICE, VOICE_PITCH, VOICE_RATE = VOICES[GENDER]
+# persona: (edge-tts voice, pitch, rate, grammar gender, kahani sunane wale ka tarif)
+PERSONAS = {
+    "man": ("ur-PK-AsadNeural", "-8Hz", "-5%", "male",
+            "grown man in his 30s or 40s"),
+    "woman": ("ur-PK-UzmaNeural", "-2Hz", "-5%", "female",
+              "grown woman in her 30s or 40s"),
+    "young_man": ("ur-IN-SalmanNeural", "+6Hz", "+0%", "male",
+                  "young man of about 20 to 24, a student or first-job worker"),
+    "young_girl": ("ur-IN-GulNeural", "+4Hz", "+0%", "female",
+                   "young woman of about 18 to 22, a college student"),
+    "boy": ("ur-IN-SalmanNeural", "+28Hz", "+6%", "male",
+            "boy of about 10 to 12 telling what he saw, using very simple childlike words"),
+    "child": ("ur-IN-GulNeural", "+40Hz", "+6%", "female",
+              "girl of about 9 to 11 telling what she saw, using very simple childlike words"),
+}
+PERSONA = os.environ.get("NARRATOR")
+if PERSONA not in PERSONAS:  # random, ya galat naam
+    PERSONA = random.choice(list(PERSONAS))
+VOICE, VOICE_PITCH, VOICE_RATE, GENDER, PERSONA_DESC = PERSONAS[PERSONA]
 PRIVACY = os.environ.get("PRIVACY") or "public"
 FPS = 30
 VOICE_AF = ("highpass=f=70,equalizer=f=150:width_type=h:width=150:g=3,"
@@ -34,7 +47,7 @@ VISUALS = [
 ]
 VISUAL_TEXT, VISUAL_FX = random.choice(VISUALS)
 
-# Har video ka alag story format
+# Har video ka alag story format (yehi "alag level" ka asli raaz hai)
 FORMATS = [
     "RULES STORY: the narrator was given a list of simple rules for a place (night duty, rented flat, "
     "hostel, old house). Each scene reveals one rule and what happened when it was broken or kept.",
@@ -97,7 +110,7 @@ def get_story(key):
     used = load_used()
     models = pick_models(key)
     print("Models to try:", models)
-    narrator = "man" if GENDER == "male" else "woman"
+    narrator = PERSONA_DESC
     for attempt in range(6):
         model = models[attempt % len(models)]
         try:
@@ -161,7 +174,7 @@ def get_story(key):
             title = (obj.get("title") or "").strip()
             look = (obj.get("look") or theme).strip()
             if title and title not in used and len(scenes) >= 6:
-                print("Story from Gemini:", model, "| narrator:", GENDER, "| scenes:", len(scenes))
+                print("Story from Gemini:", model, "| narrator:", PERSONA, "|", VOICE, "| scenes:", len(scenes))
                 print("Format:", fmt.split(":")[0], "| visual:", VISUAL_TEXT.split(",")[0])
                 return title, look, scenes
             print("Gemini attempt", attempt + 1, "gave unusable story")
