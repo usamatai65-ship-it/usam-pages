@@ -24,7 +24,7 @@ PERSONA = os.environ.get("NARRATOR")
 if PERSONA not in PERSONAS:  # random, ya galat naam
     PERSONA = random.choice(list(PERSONAS))
 VOICE, VOICE_PITCH, VOICE_RATE, GENDER, PERSONA_DESC = PERSONAS[PERSONA]
-PRIVACY = os.environ.get("PRIVACY") or "private"  # test ke baad "public" kar dein
+PRIVACY = os.environ.get("PRIVACY") or "public"
 FPS = 30
 CAPTION_FONT = "Noto Nastaliq Urdu"
 LAST_SCENE = 5  # get_story ke scenes ke hisaab se update hota hai
