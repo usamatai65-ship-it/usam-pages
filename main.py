@@ -24,13 +24,17 @@ PERSONA = os.environ.get("NARRATOR")
 if PERSONA not in PERSONAS:  # random, ya galat naam
     PERSONA = random.choice(list(PERSONAS))
 VOICE, VOICE_PITCH, VOICE_RATE, GENDER, PERSONA_DESC = PERSONAS[PERSONA]
-PRIVACY = os.environ.get("PRIVACY") or "public"
+PRIVACY = os.environ.get("PRIVACY") or "private"  # test ke baad "public" kar dein
 FPS = 30
+CAPTION_FONT = "Noto Nastaliq Urdu"
+LAST_SCENE = 5  # get_story ke scenes ke hisaab se update hota hai
 VOICE_AF = ("highpass=f=70,equalizer=f=150:width_type=h:width=150:g=3,"
             "acompressor=threshold=-18dB:ratio=3,volume=1.5,apad")
 GRADE = "noise=alls=8:allf=t,vignette=PI/3.5,format=yuv420p"
-BASE_STYLE = ("dark horror, low light, heavy shadows, film grain, moody, vertical composition, "
-              "no text, no watermark, no close-up faces")
+BASE_STYLE = ("terrifying horror movie still, pitch black night, single weak light source, deep shadows, "
+              "a tall thin shadow figure barely visible in the background, unsettling, film grain, "
+              "vertical composition, no daylight, no bright colours, no gore, no text, no watermark, "
+              "no close-up faces")
 
 # Har video ka apna visual style (image prompt text, ffmpeg colour filter)
 VISUALS = [
@@ -106,6 +110,24 @@ def pick_models(key):
     return list(dict.fromkeys(m for m in models if m))
 
 
+def judge_story(key, model, title, scenes):
+    """Doosra AI: kahani ko 10 mein se number deta hai."""
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+        prompt = ("You are a strict viewer of Urdu horror Shorts. Score this story from 1 to 10 for: scary hook, "
+                  "easy to follow, surprising twist. Reply ONLY with JSON {\"score\": number}.\n"
+                  + json.dumps({"title": title, "scenes": [t for t, _ in scenes]}, ensure_ascii=False))
+        body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
+                           "generationConfig": {"responseMimeType": "application/json",
+                                                "temperature": 0.2}}).encode()
+        req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
+        data = json.load(urllib.request.urlopen(req, timeout=90))
+        return float(json.loads(data["candidates"][0]["content"]["parts"][0]["text"])["score"])
+    except Exception as e:
+        print("Judge failed (kahani pass):", e)
+        return 10.0
+
+
 def get_story(key):
     used = load_used()
     models = pick_models(key)
@@ -118,7 +140,7 @@ def get_story(key):
             theme = random.choice(THEMES)
             fmt = random.choice(FORMATS)
             prompt = ("Write an original horror story in URDU (Urdu script) for a YouTube Short of about "
-                      "45 to 60 seconds when narrated (short and tight, no filler). "
+                      "25 to 35 seconds when narrated (short and tight, no filler). "
                       f"STORY FORMAT (follow it): {fmt} "
                       "HOOK RULE (very important): scene 1 must be a shocking hook of only 1 or 2 very short "
                       "sentences (12 to 20 words) that shows the scariest or strangest moment of the story, "
@@ -147,9 +169,10 @@ def get_story(key):
                       f"The narrator is a {narrator}, so use correct Urdu grammar for that gender "
                       "(main gaya or main gayi, mera or meri). "
                       f"The story is set around: {theme}. "
-                      "Split it into exactly 8 scenes. For each scene give: "
-                      "'text' = Urdu narration (scene 1: hook as above; other scenes: 2 or 3 short simple sentences, "
-                      "18 to 26 words); "
+                      "Split it into exactly 6 scenes. For each scene give: "
+                      "'text' = Urdu narration (scene 1: hook as above; other scenes: 1 or 2 short simple sentences, "
+                      "10 to 15 words; the last scene ends with a very short question to the viewer, "
+                      "asking what they would do); "
                       "'image' = an English image prompt (15 to 30 words) describing exactly what is visible in that "
                       "scene: place, objects, lighting, mood. The image of scene 1 is also the video thumbnail, so it must be "
                       "the single most terrifying image: a dark doorway or corridor with a tall black silhouette standing "
@@ -174,6 +197,11 @@ def get_story(key):
             title = (obj.get("title") or "").strip()
             look = (obj.get("look") or theme).strip()
             if title and title not in used and len(scenes) >= 6:
+                score = judge_story(key, model, title, scenes)
+                print("AI judge score:", score)
+                if score < 7 and attempt < 4:  # kamzor kahani: nayi likhwao
+                    time.sleep(10)
+                    continue
                 print("Story from Gemini:", model, "| narrator:", PERSONA, "|", VOICE, "| scenes:", len(scenes))
                 print("Format:", fmt.split(":")[0], "| visual:", VISUAL_TEXT.split(",")[0])
                 return title, look, scenes
@@ -278,6 +306,9 @@ def _try_pexels(full, path, seed):
 # AI providers pehle, stock photos aakhri backup
 PROVIDERS = [("huggingface", _try_hf), ("cloudflare", _try_cf), ("pollinations", _try_pollinations),
              ("pixabay", _try_pixabay), ("pexels", _try_pexels)]
+# Stock photos kahani se match nahi karti; sirf ALLOW_STOCK=1 par chalein
+if os.environ.get("ALLOW_STOCK") != "1":
+    PROVIDERS = PROVIDERS[:3]
 DEAD = set()
 
 
@@ -307,7 +338,14 @@ def make_image(prompt, look, path, seed):
 
 
 async def tts(text, path):
-    await edge_tts.Communicate(text, VOICE, rate=VOICE_RATE, pitch=VOICE_PITCH).save(path)
+    for attempt in range(4):  # edge-tts kabhi kabhi fail hota hai
+        try:
+            await edge_tts.Communicate(text, VOICE, rate=VOICE_RATE, pitch=VOICE_PITCH).save(path)
+            return
+        except Exception as e:
+            print("Voice attempt", attempt + 1, "failed:", e)
+            await asyncio.sleep(10)
+    raise SystemExit("Voice nahi bani. Video upload nahi ki.")
 
 
 def duration(path):
@@ -316,7 +354,57 @@ def duration(path):
     return float(out.strip())
 
 
-def make_scene_clip(img, audio, seconds, out, i):
+def _ass_time(t):
+    cs = int(round(t * 100))
+    return f"{cs // 360000}:{cs // 6000 % 60:02d}:{cs // 100 % 60:02d}.{cs % 100:02d}"
+
+
+def make_captions(text, seconds, path):
+    """4-4 lafz ke captions, awaaz ki lambai ke hisaab se."""
+    words = text.replace("{", "").replace("}", "").replace("\\", "").split()
+    chunks = [" ".join(words[j:j + 4]) for j in range(0, len(words), 4)]
+    total = sum(len(c) for c in chunks) or 1
+    lines = [
+        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 0", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+        "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+        "Alignment, MarginL, MarginR, MarginV, Encoding",
+        f"Style: U,{CAPTION_FONT},82,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,"
+        "100,100,0,0,1,6,2,2,90,90,480,-1", "",
+        "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    start = 0.0
+    for c in chunks:
+        end = start + max(seconds - 0.5, 0.5) * len(c) / total
+        lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},U,,0,0,0,,{c}")
+        start = end
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def _has_font():
+    try:
+        return CAPTION_FONT in subprocess.check_output(["fc-list"]).decode("utf-8", "ignore")
+    except OSError:
+        return False
+
+
+def check_font():
+    """Font na ho to GitHub runner par khud install karo (.yml badalne ki zaroorat nahi)."""
+    if _has_font():
+        return
+    print("Urdu font install ho raha hai...")
+    for cmd in (["sudo", "apt-get", "update"], ["sudo", "apt-get", "install", "-y", "fonts-noto-core"]):
+        try:
+            subprocess.call(cmd)
+        except OSError as e:
+            print("Install command failed:", e)
+    if not _has_font():
+        raise SystemExit("Urdu font install nahi hua. Video upload nahi ki.")
+
+
+def make_scene_clip(img, audio, seconds, out, i, ghost=None):
     n = int(seconds * FPS) + 2
     shake_x = "9*sin(on/6)"
     shake_y = "9*cos(on/8)"
@@ -330,20 +418,42 @@ def make_scene_clip(img, audio, seconds, out, i):
         zp = f"z=1.25:x='(iw-iw/zoom)*on/{n}+{shake_x}':y='{cy}'"
     else:            # pan right to left
         zp = f"z=1.25:x='(iw-iw/zoom)*(1-on/{n})+{shake_x}':y='{cy}'"
-    flicker = ("eq=brightness='-0.08+if(gt(sin(t*3.1)*sin(t*7.3),0.88),0.14,0)':"
-               "contrast=1.12:saturation=0.7:eval=frame")
+    mid = seconds * 0.6
+    # tube light jaisi flicker + beech mein pal bhar ka andhera
+    flicker = (f"eq=brightness='if(between(t,{mid:.2f},{mid + 0.12:.2f}),-0.6,"
+               "-0.10+if(gt(sin(t*3.1)*sin(t*7.3),0.80),0.16,0))':"
+               "contrast=1.25:saturation=0.55:eval=frame")
+    # shuru mein aur andhere ke baad TV jaisa glitch
+    glitch = (f"rgbashift=rh=18:bh=-18:enable='lt(t,0.3)+between(t,{mid + 0.12:.2f},{mid + 0.4:.2f})'")
+    if i == LAST_SCENE:  # twist par laal negative flash
+        glitch += (f",negate=enable='between(t,{mid + 0.12:.2f},{mid + 0.2:.2f})',"
+                   f"colorbalance=rs=0.5:rm=0.4:enable='gte(t,{mid:.2f})'")
     fade_out_start = max(seconds - 0.3, 0)
+    # hook aur twist par achanak jhatka zoom
+    if i in (0, LAST_SCENE):
+        zp = zp.replace("z='", "z='if(lt(on,9),0.35*(1-on/9),0)+", 1) if "z='" in zp else \
+            zp.replace("z=1.25", "z='1.25+if(lt(on,9),0.35*(1-on/9),0)'", 1)
     vf = (f"scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,setsar=1,"
           f"zoompan={zp}:d={n}:s=1080x1920:fps={FPS},"
-          f"{flicker},{VISUAL_FX},{GRADE},fade=t=in:d=0.3,fade=t=out:st={fade_out_start:.2f}:d=0.3")
-    subprocess.check_call(["ffmpeg", "-y", "-i", img, "-i", audio,
-                           "-map", "0:v:0", "-map", "1:a:0", "-vf", vf, "-af", VOICE_AF,
+          f"{flicker},{VISUAL_FX},{glitch},{GRADE},ass=c{i}.ass,fade=t=in:d=0.3,fade=t=out:st={fade_out_start:.2f}:d=0.3")
+    if i == 0:  # pehla frame kaala na ho
+        vf = vf.replace("fade=t=in:d=0.3,", "")
+    inputs, video = ["-i", img, "-i", audio], ["-map", "0:v:0", "-vf", vf]
+    if ghost:  # andhere ke baad doosri AI tasveer: achanak koi nazar aata hai
+        head, tail = vf.split(f":fps={FPS},", 1)
+        head += f":fps={FPS}"
+        graph = (f"[0:v]{head}[a];[2:v]{head}[b];"
+                 f"[a][b]overlay=enable='gte(t,{mid + 0.06:.2f})',{tail}[v]")
+        inputs += ["-i", ghost]
+        video = ["-filter_complex", graph, "-map", "[v]"]
+    subprocess.check_call(["ffmpeg", "-y", *inputs, *video, "-map", "1:a:0", "-af", VOICE_AF,
                            "-t", f"{seconds:.3f}", "-c:v", "libx264", "-preset", "veryfast",
                            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-r", str(FPS), out])
 
 
-def add_ambience(src, out):
+def add_ambience(src, out, sting_at):
     total = duration(src)
+    ms = int(sting_at * 1000)
     t = f"{total + 1:.2f}"
     fc = ("[1]lowpass=f=350,volume=0.10[wind];"
           "[2]tremolo=f=0.12:d=0.8,volume=0.55[d1];"
@@ -353,9 +463,11 @@ def add_ambience(src, out):
           "[wind][d1][d2][p1][p2]amix=inputs=5:normalize=0,volume=0.15[bed];"
           "[6]tremolo=f=1.2:d=1,volume=0.12[beat];"
           "[7]afade=t=out:st=0.2:d=1.8,volume=1.6[boom];"
-          f"[bed][beat][boom]amix=inputs=3:normalize=0,afade=t=in:d=1,"
+          f"[8]afade=t=out:st=0.1:d=0.9,volume=0.35,adelay={ms}|{ms}[sting];"
+          f"[9]afade=t=out:st=0.2:d=1.3,volume=1.4,adelay={ms}|{ms}[hit];"
+          "[bed][beat][boom][sting][hit]amix=inputs=5:normalize=0,afade=t=in:d=0.05,"
           f"afade=t=out:st={max(total - 3, 0):.2f}:d=3[amb];"
-          "[0:a][amb]amix=inputs=2:duration=first:normalize=0[a]")
+          "[0:a][amb]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]")
     subprocess.check_call([
         "ffmpeg", "-y", "-i", src,
         "-f", "lavfi", "-i", f"anoisesrc=color=brown:amplitude=0.6:duration={t}",
@@ -365,6 +477,8 @@ def add_ambience(src, out):
         "-f", "lavfi", "-i", f"sine=frequency=233:duration={t}",
         "-f", "lavfi", "-i", f"sine=frequency=50:duration={t}",
         "-f", "lavfi", "-i", "sine=frequency=38:duration=2.2",
+        "-f", "lavfi", "-i", "anoisesrc=color=white:amplitude=0.7:duration=1",
+        "-f", "lavfi", "-i", "sine=frequency=45:duration=1.5",
         "-filter_complex", fc, "-map", "0:v:0", "-map", "[a]",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", out])
 
@@ -416,9 +530,11 @@ if __name__ == "__main__":
     if not gkey:
         raise SystemExit("GEMINI_API_KEY missing")
     if not any(os.environ.get(k) for k in ("HF_TOKEN", "CF_API_TOKEN", "POLLINATIONS_KEY")):
-        print("WARNING: no AI image key set (HF_TOKEN / CF_API_TOKEN). Stock photos (Pixabay/Pexels) will be the fallback.")
+        print("WARNING: no AI image key set (HF_TOKEN / CF_API_TOKEN). Stock photos sirf ALLOW_STOCK=1 par chalengi.")
+    check_font()
     title, look, scenes = get_story(gkey)
     print("Title:", title)
+    LAST_SCENE = len(scenes) - 1
     clips, prev = [], None
     base_seed = random.randint(1, 100000)
     for i, (text, image_prompt) in enumerate(scenes):
@@ -431,14 +547,23 @@ if __name__ == "__main__":
             print("Reusing previous image for scene", i)
             shutil.copy(prev, img)
         prev = img
-        make_scene_clip(img, f"a{i}.mp3", length, f"s{i}.mp4", i)
+        make_captions(text, length, f"c{i}.ass")
+        ghost = None
+        if i in (0, len(scenes) - 1):  # sirf hook aur twist, taake free limit bache
+            ghost_prompt = (image_prompt + ", the same place, but now a tall dark figure with two faint pale eyes "
+                            "stands very close to the camera")
+            if make_image(ghost_prompt, look, f"ghost{i}.jpg", base_seed + i):
+                ghost = f"ghost{i}.jpg"
+        make_scene_clip(img, f"a{i}.mp3", length, f"s{i}.mp4", i, ghost)
         clips.append(f"s{i}.mp4")
         time.sleep(3)
     with open("list.txt", "w") as f:
         f.write("".join(f"file '{c}'\n" for c in clips))
     subprocess.check_call(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "list.txt",
                            "-c", "copy", "full.mp4"])
-    add_ambience("full.mp4", "short.mp4")
+    # twist wala dhamaka aakhri scene ke andhere ke saath
+    last = duration(clips[-1])
+    add_ambience("full.mp4", "short.mp4", duration("full.mp4") - last + last * 0.6 + 0.12)
     try:
         make_thumb("img0.jpg", "thumb.jpg")
         thumb = "thumb.jpg"
