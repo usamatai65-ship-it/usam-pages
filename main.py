@@ -66,7 +66,17 @@ FORMATS = [
     "FAMILY SECRET: during a wedding or a visit to a relative's house, the narrator finds a locked room, "
     "a photo or a habit of the family that nobody explains.",
     "LOOP: the narrator keeps living the same night again and again with one small thing changing each time.",
+    "VILLAGE INCIDENT: a believable incident in a Pakistani village told like a real experience: a night at the "
+    "tubewell, fields or old banyan tree, where an elder had warned the narrator about one specific thing.",
+    "NIGHT DRIVER: a rickshaw, truck or ride-hailing driver gets a passenger late at night on an ordinary road "
+    "and notices one impossible detail.",
+    "NIGHT SHIFT INCIDENT: a guard, nurse or petrol pump worker describes one night at work, step by step "
+    "with exact times, like telling a real incident to a friend.",
+    "NEIGHBOUR: something is wrong with a neighbour's house in the mohalla; small everyday clues slowly "
+    "show that the person the narrator spoke to could not have been there.",
 ]
+# phone call / voice note wali kahaniyan channel par sab se zyada chali hain: inhein 3 guna zyada chuno
+FORMAT_WEIGHTS = [3 if f.startswith(("PHONE CALL", "VOICE NOTE")) else 1 for f in FORMATS]
 
 THEMES = ["empty hospital night duty", "abandoned school", "old well in village", "graveyard near home",
           "mirror in old house", "midnight train station", "old doll found in attic",
@@ -140,7 +150,7 @@ def get_story(key):
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
             theme = random.choice(THEMES)
-            fmt = random.choice(FORMATS)
+            fmt = random.choices(FORMATS, weights=FORMAT_WEIGHTS)[0]
             prompt = ("Write an original horror story in URDU (Urdu script) for a YouTube Short of about "
                       "25 to 35 seconds when narrated (short and tight, no filler). "
                       f"STORY FORMAT (follow it): {fmt} "
@@ -165,6 +175,7 @@ def get_story(key):
                       "STYLE: it must feel like a REAL experience told in first person (main ne...), "
                       "as if it truly happened in Pakistan. Believable details: a real sounding city or mohalla, "
                       "time of night, ordinary objects, a friend or relative by simple name. "
+                      "Never use real people, real crimes or real tragedies; all names and incidents are invented. "
                       "Slow realistic dread, small strange things that grow. No cartoon ghosts, no woman in white, "
                       "no cheap jump scares, no gore. "
                       "The ending is a chilling unresolved detail. "
