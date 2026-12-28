@@ -106,7 +106,7 @@ def pick_models(key):
     except Exception as e:
         print("Model list failed:", e)
     names.sort(key=lambda n: (0 if "latest" in n else 1, "lite" in n, n))
-    models = [os.environ.get("GEMINI_MODEL")] + names[:4] + ["gemini-flash-latest", "gemini-flash-lite-latest"]
+    models = [os.environ.get("GEMINI_MODEL")] + names[:8] + ["gemini-flash-latest", "gemini-flash-lite-latest"]
     return list(dict.fromkeys(m for m in models if m))
 
 
@@ -133,7 +133,9 @@ def get_story(key):
     models = pick_models(key)
     print("Models to try:", models)
     narrator = PERSONA_DESC
-    for attempt in range(6):
+    for attempt in range(15):
+        if not models:
+            break
         model = models[attempt % len(models)]
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
@@ -191,7 +193,7 @@ def get_story(key):
                                "generationConfig": {"responseMimeType": "application/json",
                                                     "temperature": 1.0}}).encode()
             req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
-            data = json.load(urllib.request.urlopen(req, timeout=120))
+            data = json.load(urllib.request.urlopen(req, timeout=180))
             obj = json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
             scenes = [(s["text"].strip(), (s.get("image") or theme).strip()) for s in obj["scenes"]]
             title = (obj.get("title") or "").strip()
@@ -208,12 +210,13 @@ def get_story(key):
             print("Gemini attempt", attempt + 1, "gave unusable story")
         except urllib.error.HTTPError as e:
             print("Gemini attempt", attempt + 1, "failed:", model, "HTTP", e.code)
-            if e.code == 404:
+            if e.code == 404:  # yeh model band hai: list se nikaal do
+                models.remove(model)
                 continue
         except Exception as e:
             print("Gemini attempt", attempt + 1, "failed:", model, e)
-        time.sleep(20)
-    raise SystemExit("Gemini failed 6 times. No video uploaded (to avoid repeat).")
+        time.sleep(min(20 + attempt * 10, 90))  # server busy ho to har baar zyada intezar
+    raise SystemExit("Gemini failed (server busy ya limit). No video uploaded (to avoid repeat).")
 
 
 # ---------------- IMAGE PROVIDERS (ek fail ho to agla try hota hai) ----------------
