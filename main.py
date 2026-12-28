@@ -465,34 +465,53 @@ def make_scene_clip(img, audio, seconds, out, i, ghost=None):
                            "-c:a", "aac", "-ar", "44100", "-ac", "2", "-r", str(FPS), out])
 
 
+# apni banayi hui darawni dhunein (music box jaisi), har video mein koi aik
+TUNES = [(659, 622, 659, 494, 523, 440, 415, 440),
+         (587, 554, 587, 440, 466, 440, 349, 330),
+         (784, 622, 587, 622, 523, 494, 392, 370)]
+
+
+def tune_source(seconds):
+    notes = random.choice(TUNES)
+    freq = str(notes[-1])
+    for k in range(len(notes) - 2, -1, -1):
+        freq = f"if(lt(mod(t,7.2),{(k + 1) * 0.9:.1f}),{notes[k]},{freq})"
+    wave = f"(sin(2*PI*t*({freq}))+0.35*sin(2*PI*t*2.01*({freq})))*exp(-3.5*mod(t,0.9))"
+    return f"aevalsrc='{wave}':s=44100:d={seconds:.2f}"
+
+
 def add_ambience(src, out, sting_at):
     total = duration(src)
-    ms = int(sting_at * 1000)
     t = f"{total + 1:.2f}"
+    ms = int(sting_at * 1000)
+    # repo mein horror.mp3 rakhein to wohi chalegi, warna apni dhun
+    if os.path.exists("horror.mp3"):
+        music = ["-stream_loop", "-1", "-i", "horror.mp3"]
+        music_fx = "volume=0.18"
+    else:
+        music = ["-f", "lavfi", "-i", tune_source(total + 1)]
+        music_fx = "volume=0.07,aecho=0.8:0.7:180|360:0.45|0.3"
     fc = ("[1]lowpass=f=350,volume=0.10[wind];"
           "[2]tremolo=f=0.12:d=0.8,volume=0.55[d1];"
           "[3]tremolo=f=0.25:d=0.9,volume=0.30[d2];"
-          "[4]tremolo=f=0.10:d=0.6,volume=0.035[p1];"
-          "[5]tremolo=f=0.10:d=0.6,volume=0.03[p2];"
-          "[wind][d1][d2][p1][p2]amix=inputs=5:normalize=0,volume=0.15[bed];"
-          "[6]tremolo=f=1.2:d=1,volume=0.12[beat];"
-          "[7]afade=t=out:st=0.2:d=1.8,volume=1.6[boom];"
-          f"[8]afade=t=out:st=0.1:d=0.9,volume=0.35,adelay={ms}|{ms}[sting];"
-          f"[9]afade=t=out:st=0.2:d=1.3,volume=1.4,adelay={ms}|{ms}[hit];"
-          "[bed][beat][boom][sting][hit]amix=inputs=5:normalize=0,afade=t=in:d=0.05,"
-          f"afade=t=out:st={max(total - 3, 0):.2f}:d=3[amb];"
+          "[wind][d1][d2]amix=inputs=3:normalize=0,volume=0.15[bed];"
+          "[4]tremolo=f=1.2:d=1,volume=0.12[beat];"
+          f"[5]{music_fx}[tune];"
+          # twist par dhamake ki jagah aahista se uthti hui cheekhti sur
+          "[6][7]amix=inputs=2:normalize=0,vibrato=f=6:d=0.4,afade=t=in:d=0.9,afade=t=out:st=1.2:d=0.8,"
+          f"volume=0.35,adelay={max(ms - 600, 0)}|{max(ms - 600, 0)}[rise];"
+          "[bed][beat][tune][rise]amix=inputs=4:duration=longest:normalize=0,afade=t=in:d=0.3,"
+          f"afade=t=out:st={max(total - 2, 0):.2f}:d=2[amb];"
           "[0:a][amb]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]")
     subprocess.check_call([
         "ffmpeg", "-y", "-i", src,
         "-f", "lavfi", "-i", f"anoisesrc=color=brown:amplitude=0.6:duration={t}",
         "-f", "lavfi", "-i", f"sine=frequency=55:duration={t}",
         "-f", "lavfi", "-i", f"sine=frequency=82:duration={t}",
-        "-f", "lavfi", "-i", f"sine=frequency=220:duration={t}",
-        "-f", "lavfi", "-i", f"sine=frequency=233:duration={t}",
         "-f", "lavfi", "-i", f"sine=frequency=50:duration={t}",
-        "-f", "lavfi", "-i", "sine=frequency=38:duration=2.2",
-        "-f", "lavfi", "-i", "anoisesrc=color=white:amplitude=0.7:duration=1",
-        "-f", "lavfi", "-i", "sine=frequency=45:duration=1.5",
+        *music,
+        "-f", "lavfi", "-i", "sine=frequency=932:duration=2",
+        "-f", "lavfi", "-i", "sine=frequency=988:duration=2",
         "-filter_complex", fc, "-map", "0:v:0", "-map", "[a]",
         "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", out])
 
