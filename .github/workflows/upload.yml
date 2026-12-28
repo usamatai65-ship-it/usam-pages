@@ -3,7 +3,10 @@ name: upload
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 4,9,14 * * *"
+    - cron: "0 4,9,14 * * *"   # Pakistan time: 9 AM, 2 PM, 7 PM
+
+permissions:
+  contents: write   # used.json wapas save karne ke liye
 
 jobs:
   upload:
@@ -25,7 +28,18 @@ jobs:
         run: python main.py
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          POLLINATIONS_KEY: ${{ secrets.POLLINATIONS_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+
+      - name: Save used titles
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -f used.json
+          git diff --cached --quiet || (git commit -m "update used titles" && git push)
