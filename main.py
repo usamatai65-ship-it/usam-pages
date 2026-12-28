@@ -38,16 +38,16 @@ BASE_STYLE = ("terrifying horror movie still, pitch black night, single weak lig
 
 # Har video ka apna visual style (image prompt text, ffmpeg colour filter)
 VISUALS = [
-    ("grainy found footage VHS look, tracking noise, washed out colours, handheld camera",
-     "gblur=sigma=0.8,eq=saturation=0.6,colorbalance=rs=0.06:bs=-0.06"),
-    ("CCTV security camera night vision, green tint, wide angle, high angle view",
-     "hue=s=0,colorbalance=gs=0.30:gm=0.30"),
-    ("old 1990s flash photograph, faded colours, harsh flash, snapshot look",
-     "colorbalance=rs=0.08:bs=-0.08,eq=saturation=0.75"),
-    ("cinematic dark teal and orange grading, volumetric fog, photorealistic",
-     "colorbalance=bs=0.10:rs=-0.05"),
-    ("analog horror, desaturated, liminal empty space, cold fluorescent light",
-     "eq=saturation=0.35"),
+    ("grainy found footage look, very dark, muted colours, handheld camera",
+     "gblur=sigma=0.8,eq=saturation=0.35"),
+    ("security camera night vision, black and white, wide angle, high angle view",
+     "hue=s=0"),
+    ("old flash photograph at night, faded dark colours, snapshot look",
+     "eq=saturation=0.4"),
+    ("cinematic near black scene, cold dim blue light, volumetric fog, photorealistic",
+     "eq=saturation=0.45,colorbalance=bs=0.06"),
+    ("analog horror, desaturated, liminal empty space, dim cold light",
+     "eq=saturation=0.2"),
 ]
 VISUAL_TEXT, VISUAL_FX = random.choice(VISUALS)
 
@@ -188,8 +188,9 @@ def get_story(key):
                       "asking what they would do); "
                       "'image' = an English image prompt (15 to 30 words) describing exactly what is visible in that "
                       "scene: place, objects, lighting, mood. The image of scene 1 is also the video thumbnail, so it must be "
-                      "the single most terrifying image: a dark doorway or corridor with a tall black silhouette standing "
-                      "far away, or an unnatural shape in the dark, strong contrast, deep shadows, dread. "
+                      "the single most terrifying image built around the main object or place of THIS story "
+                      "(phone, mirror, well, window, car and so on), with something unnatural about it; "
+                      "do NOT use a corridor or hallway unless the story is set in one, strong contrast, deep shadows, dread. "
                       "Show objects, places or people only from behind or as "
                       "silhouettes, never clear faces. The image must match the narration of that scene. "
                       "Also give 'look': one English sentence describing the shared visual look of the whole story "
@@ -384,7 +385,7 @@ def make_captions(text, seconds, path):
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
         "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: U,{CAPTION_FONT},82,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,"
+        f"Style: U,{CAPTION_FONT},130,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,"
         "100,100,0,0,1,6,2,2,90,90,480,-1", "",
         "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
@@ -435,7 +436,7 @@ def make_scene_clip(img, audio, seconds, out, i, ghost=None):
     mid = seconds * 0.6
     # tube light jaisi flicker + beech mein pal bhar ka andhera
     flicker = (f"eq=brightness='if(between(t,{mid:.2f},{mid + 0.12:.2f}),-0.6,"
-               "-0.10+if(gt(sin(t*3.1)*sin(t*7.3),0.80),0.16,0))':"
+               "-0.05+if(gt(sin(t*3.1)*sin(t*7.3),0.80),0.16,0))':"
                "contrast=1.25:saturation=0.55:eval=frame")
     # shuru mein aur andhere ke baad TV jaisa glitch
     glitch = (f"rgbashift=rh=18:bh=-18:enable='lt(t,0.3)+between(t,{mid + 0.12:.2f},{mid + 0.4:.2f})'")
